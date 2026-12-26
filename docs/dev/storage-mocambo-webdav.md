@@ -185,6 +185,56 @@ volta.
   redirect/401: o erro é claro, mas a configuração do servidor é da Lumen
   (tulipa-infra fora de alcance da Blau).
 
+## #127 — Reapontamento para o Cafofo (`cafofo.lohn.in`)
+
+O destino vigente do storage WebDAV passa a ser o **Cafofo**, em
+`https://cafofo.lohn.in`. O módulo (`mocambo`), a seção de configuração
+(`[mocambo]`) e o tipo (`MocamboStorage`) mantêm os nomes históricos —
+renomear está fora de escopo; leia-se a seção `[mocambo]` como "o storage
+DAV do Mandu", hoje apontado para o Cafofo.
+
+### Configuração para o Cafofo
+
+```toml
+[mocambo]
+# url        = "https://cafofo.lohn.in"   # este é o padrão; ver abaixo
+root         = "Drive/Notas"              # prefixo no espaço da identidade (opcional)
+install_name = "mandu-tablet"             # nome desta instalação (opcional)
+token_env    = "MANDU_MOCAMBO_TOKEN"      # nome da variável com o token (padrão)
+timeout_secs = 30
+```
+
+- **Endpoint:** um único ponto de default no código
+  (`DEFAULT_CAFOFO_URL = "https://cafofo.lohn.in"` em `mocambo.rs`).
+  Quando `[mocambo] url` e `MANDU_MOCAMBO_URL` estiverem ausentes, vale o
+  padrão — sem URL não é mais erro. Configurar `url` no arquivo ou
+  `MANDU_MOCAMBO_URL` no ambiente sobrescreve o padrão (ex.: outra
+  instância, testes). Nenhum outro lugar do código nomeia o endpoint.
+- **Nome da instalação (`install_name`):** identifica esta instalação nas
+  requisições, para o servidor distinguir instalações nos logs. O storage
+  envia `User-Agent: Mandu/<versão> (<install_name>)`; sem nome
+  configurado, envia só `Mandu/<versão>`, sem parêntese e sem nome padrão
+  inventado. A variável `MANDU_MOCAMBO_INSTALL_NAME` sobrescreve o
+  arquivo. **O nome é identificação, nunca credencial** — não substitui o
+  token, não entra no `Authorization` e um token é cunhado por instalação
+  na página de tokens do Cafofo (ato da Lumen).
+- **Token:** continua fora de arquivo. A seção guarda só o *nome* da
+  variável de ambiente (`token_env`, padrão `MANDU_MOCAMBO_TOKEN`); sem a
+  variável definida, a construção falha com erro que a nomeia, sem tocar a
+  rede. 401/403 do servidor viram `PermissionDenied` nomeado.
+- **Raiz (`root`):** prefixo dentro do espaço da identidade no Cafofo;
+  vazio é a raiz do espaço.
+
+### Provas do #127
+
+A suíte do dublê (`crates/mandu-core/tests/mocambo_storage_test.rs`,
+estendida, não duplicada) prova: requisições com `Authorization: Bearer`
+e `User-Agent` contendo o nome da instalação configurado; 401 do dublê →
+erro nomeado de permissão; sem token → erro nomeado e zero requisições ao
+dublê; `from_config` sem URL → endpoint padrão `https://cafofo.lohn.in`
+(só construção, sem rede real). A prova viva contra o Cafofo real, com
+tokens reais por instalação, é ticket próprio desta frente (#131).
+
 ## Resultado da validação (2026-12-12, branch do #57)
 
 - `mocambo_storage_test`: 13 testes verdes contra servidor HTTP local com a
