@@ -577,6 +577,27 @@ fn user_agent_sem_nome_da_instalacao_nao_inventa_nome() {
 }
 
 #[test]
+fn install_name_vazio_ou_em_branco_vira_ausencia() {
+    // #127 ph7 (mutante morto): nome de instalação vazio/em branco não
+    // pode virar User-Agent com parêntese vazio — vira ausência.
+    let dav = TestDav::start();
+    for nome in ["", "   "] {
+        let storage = dav.storage("").with_install_name(Some(nome.to_string()));
+        assert!(
+            storage.install_name().is_none(),
+            "nome {nome:?} devia virar ausência"
+        );
+        assert!(
+            !storage.user_agent().contains('('),
+            "sem nome, sem parêntese: {}",
+            storage.user_agent()
+        );
+    }
+    let storage = dav.storage("").with_install_name(None);
+    assert!(storage.install_name().is_none());
+}
+
+#[test]
 fn sem_token_from_config_erra_nomeado_e_nao_toca_o_duble() {
     // #127 (c): sem token → erro nomeado e zero requisições ao dublê.
     let dav = TestDav::start();
@@ -609,6 +630,24 @@ fn from_config_sem_url_usa_endpoint_padrao_do_cafofo() {
     config.mocambo.token_env = Some("PATH".to_string());
     let storage = MocamboStorage::from_config(&config).expect("default + token presente constroem");
     assert_eq!(storage.base_url(), "https://cafofo.lohn.in");
+}
+
+#[test]
+fn from_config_url_em_branco_no_arquivo_usa_endpoint_padrao() {
+    // #127 ph7 (mutante morto): url presente mas vazia/em branco no
+    // arquivo conta como ausente — cai no endpoint padrão do Cafofo,
+    // nunca vira base_url em branco. Só construção, sem rede.
+    for branco in ["", "   "] {
+        let mut config = ManduConfig::default();
+        config.mocambo.url = Some(branco.to_string());
+        config.mocambo.token_env = Some("PATH".to_string());
+        let storage = MocamboStorage::from_config(&config).expect("url em branco usa o default");
+        assert_eq!(
+            storage.base_url(),
+            "https://cafofo.lohn.in",
+            "url={branco:?} devia cair no default"
+        );
+    }
 }
 
 #[test]
