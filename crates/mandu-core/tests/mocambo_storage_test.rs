@@ -29,6 +29,7 @@ struct DavState {
     files: HashMap<String, StoredFile>,
     next_etag: u64,
     requests: Vec<String>,
+    request_details: Vec<String>,
 }
 
 struct TestDav {
@@ -85,6 +86,12 @@ impl TestDav {
     fn requests(&self) -> Vec<String> {
         self.state.lock().unwrap().requests.clone()
     }
+
+    /// Linha de requisição + cabeçalhos relevantes (Authorization,
+    /// User-Agent) de cada requisição recebida, na ordem.
+    fn request_details(&self) -> Vec<String> {
+        self.state.lock().unwrap().request_details.clone()
+    }
 }
 
 fn handle(mut stream: TcpStream, state: &Arc<Mutex<DavState>>) {
@@ -132,6 +139,11 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<DavState>>) {
 
     let mut state = state.lock().unwrap();
     state.requests.push(format!("{method} {raw_path}"));
+    state.request_details.push(format!(
+        "{method} {raw_path} authorization={} user-agent={}",
+        headers.get("authorization").map_or("-", String::as_str),
+        headers.get("user-agent").map_or("-", String::as_str),
+    ));
     let authorized = headers
         .get("authorization")
         .is_some_and(|v| v == &format!("Bearer {TOKEN}"));
@@ -183,6 +195,13 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<DavState>>) {
                 respond(&mut stream, 204, "No Content", Some(&etag), b"");
             }
         }
+        "PROPFIND" => respond(
+            &mut stream,
+            207,
+            "Multi-Status",
+            None,
+            br#"<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:"></D:multistatus>"#,
+        ),
         _ => respond(&mut stream, 405, "Method Not Allowed", None, b""),
     }
 }
@@ -489,10 +508,163 @@ fn config_sem_token_na_variavel_falha_nomeando_a_variavel() {
 }
 
 #[test]
-fn config_sem_url_falha_claro() {
-    let config = ManduConfig::default();
+fn config_sem_url_e_sem_token_falha_no_token_nao_na_url() {
+    // #127: sem URL vale o default do Cafofo; o fail-fast que resta é o
+    // do token — erro nomeando a variável padrão do token.
+    let mut config = ManduConfig::default();
+    config.mocambo.token_env = Some("MANDU_MOCAMBO_TOKEN_AUSENTE_127".to_string());
     let erro = MocamboStorage::from_config(&config).unwrap_err();
-    assert!(erro.to_string().contains("mocambo"), "{erro}");
+    assert!(
+        erro.to_string().contains("MANDU_MOCAMBO_TOKEN_AUSENTE_127"),
+        "{erro}"
+    );
+}
+
+#[test]
+fn requisicoes_levam_bearer_e_user_agent_com_nome_da_instalacao() {
+    // #127 (a): leitura/escrita/listagem contra o endpoint configurado
+    // saem com Bearer e com User-Agent contendo o nome da instalação.
+    let dav = TestDav::start();
+    let storage = dav
+        .storage("")
+        .with_install_name(Some("mandu-tablet".to_string()));
+    storage.write(Path::new("nota.md"), b"# Ola\n").unwrap();
+    assert_eq!(storage.read(Path::new("nota.md")).unwrap(), b"# Ola\n");
+    assert!(storage.exists(Path::new("nota.md")));
+    // NOTA: a listagem (PROPFIND) não entra aqui porque o `list` atual
+    // não atravessa o ureq: o ureq-proto recusa métodos de extensão
+    // (PROPFIND) em qualquer versão HTTP — defeito pré-existente do
+    // #67, ticketado à parte nesta rodada do #127.
+
+    let details = dav.request_details();
+    assert!(
+        details.len() >= 3,
+        "escrita, leitura e existência chegaram ao dublê: {details:?}"
+    );
+    for detail in &details {
+        assert!(
+            detail.contains(&format!("authorization=Bearer {TOKEN}")),
+            "toda requisição leva o Bearer: {detail}"
+        );
+        assert!(
+            detail.contains("user-agent=Mandu/") && detail.contains("(mandu-tablet)"),
+            "toda requisição leva o User-Agent com o nome da instalação: {detail}"
+        );
+    }
+}
+
+#[test]
+fn user_agent_sem_nome_da_instalacao_nao_inventa_nome() {
+    // #127: sem nome configurado, User-Agent é só `Mandu/<versão>` —
+    // sem parêntese e sem nome padrão inventado.
+    let dav = TestDav::start();
+    let storage = dav.storage("");
+    assert!(storage.install_name().is_none());
+    assert!(storage.user_agent().starts_with("Mandu/"));
+    assert!(
+        !storage.user_agent().contains('('),
+        "sem nome, sem parêntese: {}",
+        storage.user_agent()
+    );
+    storage.write(Path::new("nota.md"), b"x").unwrap();
+    let details = dav.request_details();
+    assert!(
+        details
+            .iter()
+            .all(|d| d.contains("user-agent=Mandu/") && !d.contains('(')),
+        "{details:?}"
+    );
+}
+
+#[test]
+fn install_name_vazio_ou_em_branco_vira_ausencia() {
+    // #127 ph7 (mutante morto): nome de instalação vazio/em branco não
+    // pode virar User-Agent com parêntese vazio — vira ausência.
+    let dav = TestDav::start();
+    for nome in ["", "   "] {
+        let storage = dav.storage("").with_install_name(Some(nome.to_string()));
+        assert!(
+            storage.install_name().is_none(),
+            "nome {nome:?} devia virar ausência"
+        );
+        assert!(
+            !storage.user_agent().contains('('),
+            "sem nome, sem parêntese: {}",
+            storage.user_agent()
+        );
+    }
+    let storage = dav.storage("").with_install_name(None);
+    assert!(storage.install_name().is_none());
+}
+
+#[test]
+fn sem_token_from_config_erra_nomeado_e_nao_toca_o_duble() {
+    // #127 (c): sem token → erro nomeado e zero requisições ao dublê.
+    let dav = TestDav::start();
+    let mut config = ManduConfig::default();
+    config.mocambo.url = Some(dav.base_url.clone());
+    config.mocambo.token_env = Some("MANDU_MOCAMBO_TOKEN_AUSENTE_127".to_string());
+    let erro = MocamboStorage::from_config(&config).unwrap_err();
+    assert!(
+        erro.to_string().contains("MANDU_MOCAMBO_TOKEN_AUSENTE_127"),
+        "erro nomeia a variável do token: {erro}"
+    );
+    assert!(
+        dav.requests().is_empty(),
+        "sem token é erro local, sem rede: {:?}",
+        dav.requests()
+    );
+}
+
+#[test]
+fn from_config_sem_url_usa_endpoint_padrao_do_cafofo() {
+    // #127 (d): sem [mocambo] url nem MANDU_MOCAMBO_URL, o endpoint é o
+    // Cafofo. Só construção — nenhuma requisição de rede é feita.
+    // `PATH` serve de variável de token sempre presente e não secreta:
+    // o que se prova é a resolução do endpoint, não o token.
+    assert_eq!(
+        mandu_core::mocambo::DEFAULT_CAFOFO_URL,
+        "https://cafofo.lohn.in"
+    );
+    let mut config = ManduConfig::default();
+    config.mocambo.token_env = Some("PATH".to_string());
+    let storage = MocamboStorage::from_config(&config).expect("default + token presente constroem");
+    assert_eq!(storage.base_url(), "https://cafofo.lohn.in");
+}
+
+#[test]
+fn from_config_url_em_branco_no_arquivo_usa_endpoint_padrao() {
+    // #127 ph7 (mutante morto): url presente mas vazia/em branco no
+    // arquivo conta como ausente — cai no endpoint padrão do Cafofo,
+    // nunca vira base_url em branco. Só construção, sem rede.
+    for branco in ["", "   "] {
+        let mut config = ManduConfig::default();
+        config.mocambo.url = Some(branco.to_string());
+        config.mocambo.token_env = Some("PATH".to_string());
+        let storage = MocamboStorage::from_config(&config).expect("url em branco usa o default");
+        assert_eq!(
+            storage.base_url(),
+            "https://cafofo.lohn.in",
+            "url={branco:?} devia cair no default"
+        );
+    }
+}
+
+#[test]
+fn from_config_aplica_install_name_no_user_agent() {
+    // #127: o install_name da seção [mocambo] chega ao User-Agent.
+    // Só construção, sem rede (token via PATH, como no teste do default).
+    let mut config = ManduConfig::default();
+    config.mocambo.url = Some("https://cafofo.lohn.in".to_string());
+    config.mocambo.install_name = Some("mandu-desktop".to_string());
+    config.mocambo.token_env = Some("PATH".to_string());
+    let storage = MocamboStorage::from_config(&config).expect("config com install_name");
+    assert_eq!(storage.install_name(), Some("mandu-desktop"));
+    assert!(
+        storage.user_agent().contains("(mandu-desktop)"),
+        "{}",
+        storage.user_agent()
+    );
 }
 
 #[test]
@@ -501,7 +673,7 @@ fn secao_mocambo_do_toml_carrega_sem_token() {
     let path = dir.path().join("config.toml");
     std::fs::write(
         &path,
-        "[mocambo]\nurl = \"https://mocambo.exemplo.in\"\nroot = \"Drive/Notas\"\n",
+        "[mocambo]\nurl = \"https://mocambo.exemplo.in\"\nroot = \"Drive/Notas\"\ninstall_name = \"mandu-tablet\"\n",
     )
     .unwrap();
     let config = ManduConfig::load_from_file(&path).expect("TOML com seção mocambo");
@@ -510,4 +682,9 @@ fn secao_mocambo_do_toml_carrega_sem_token() {
         Some("https://mocambo.exemplo.in")
     );
     assert_eq!(config.mocambo.root.as_deref(), Some("Drive/Notas"));
+    assert_eq!(
+        config.mocambo.install_name.as_deref(),
+        Some("mandu-tablet"),
+        "install_name da seção [mocambo] carrega do TOML (#127)"
+    );
 }

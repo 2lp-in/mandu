@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Storage WebDAV reapontado para o Cafofo (mandu#127): endpoint padrão `https://cafofo.lohn.in` em `MocamboStorage::from_config` (config e `MANDU_MOCAMBO_URL` sobrescrevem; sem token segue erro nomeado sem rede), nome da instalação (`install_name` / `MANDU_MOCAMBO_INSTALL_NAME`) identificado no `User-Agent` das requisições. Spec em `docs/dev/storage-mocambo-webdav.md`.
+
 ### Fixed
 - Conformidade do APK Android à versão canônica (gost#87, mandu#105): `package-apk.sh` deriva o `versionCode` do contador dev do `VERSION` via `scripts/check-apk-version.sh` (nada de código por data) e confere o APK gerado contra o `VERSION` do commit antes de sincronizar com a Pratilera, com fail-fast `ERR_VERSION_DIVERGENCE`. Spec em `docs/dev/versao-canonica-apk.md`.
 

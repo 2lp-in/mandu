@@ -32,6 +32,10 @@ use std::time::Duration;
 
 /// Variável de ambiente padrão do token de serviço do Mocambo.
 pub const DEFAULT_TOKEN_ENV: &str = "MANDU_MOCAMBO_TOKEN";
+/// Endpoint padrão do storage: o Cafofo (#127). Único ponto de default —
+/// `[mocambo] url` no arquivo e `MANDU_MOCAMBO_URL` no ambiente
+/// sobrescrevem; nenhum outro lugar do código nomeia o endpoint.
+pub const DEFAULT_CAFOFO_URL: &str = "https://cafofo.lohn.in";
 /// Timeout global padrão por requisição, em segundos.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 
@@ -49,6 +53,7 @@ pub struct MocamboStorage {
     base_url: String,
     root: String,
     token: String,
+    install_name: Option<String>,
     agent: ureq::Agent,
     known: RefCell<HashMap<String, Known>>,
 }
@@ -124,31 +129,67 @@ impl MocamboStorage {
             base_url,
             root: root.trim().trim_matches('/').to_string(),
             token: token.to_string(),
+            install_name: None,
             agent: ureq::Agent::new_with_config(config.build()),
             known: RefCell::new(HashMap::new()),
         })
     }
 
+    /// Define o nome da instalação (#127): identificação enviada no
+    /// `User-Agent`, para o servidor distinguir instalações nos logs.
+    /// Nome vazio/em branco vira ausência. O nome **não** é credencial:
+    /// o `Authorization: Bearer` segue sendo só o token.
+    #[must_use]
+    pub fn with_install_name(mut self, install_name: Option<String>) -> Self {
+        self.install_name = install_name
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty());
+        self
+    }
+
+    /// Nome da instalação configurado, se houver.
+    #[must_use]
+    pub fn install_name(&self) -> Option<&str> {
+        self.install_name.as_deref()
+    }
+
+    /// Base da instância em uso (já com o default do Cafofo aplicado,
+    /// quando construído via [`Self::from_config`]).
+    #[must_use]
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    /// `User-Agent` das requisições: `Mandu/<versão>`, com
+    /// ` (<install_name>)` ao final quando há nome de instalação —
+    /// sem nome, sem parêntese e sem nome padrão inventado.
+    #[must_use]
+    pub fn user_agent(&self) -> String {
+        match &self.install_name {
+            Some(name) => format!("Mandu/{} ({name})", env!("CARGO_PKG_VERSION")),
+            None => format!("Mandu/{}", env!("CARGO_PKG_VERSION")),
+        }
+    }
+
     /// Constrói a partir da seção `[mocambo]` da configuração, lendo o token
-    /// da variável de ambiente nomeada. `MANDU_MOCAMBO_URL` e
-    /// `MANDU_MOCAMBO_ROOT` sobrescrevem o arquivo.
+    /// da variável de ambiente nomeada. `MANDU_MOCAMBO_URL`,
+    /// `MANDU_MOCAMBO_ROOT` e `MANDU_MOCAMBO_INSTALL_NAME` sobrescrevem o
+    /// arquivo. Sem URL em nenhuma fonte, usa [`DEFAULT_CAFOFO_URL`].
     ///
     /// # Errors
-    /// Erro claro nomeando o que falta: URL não configurada ou variável do
-    /// token ausente/vazia.
+    /// Erro claro nomeando o que falta: variável do token ausente/vazia
+    /// (sem token, nenhuma requisição é feita).
     pub fn from_config(config: &ManduConfig) -> io::Result<Self> {
+        // Sem URL no ambiente nem no arquivo, vale o endpoint padrão do
+        // Cafofo (#127) — sem URL não é erro; sem token continua sendo.
         let url = env_non_empty("MANDU_MOCAMBO_URL")
-            .or_else(|| config.mocambo.url.clone())
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Mocambo sem URL: configure [mocambo] url no config.toml \
-                     ou a variável MANDU_MOCAMBO_URL",
-                )
-            })?;
+            .or_else(|| config.mocambo.url.clone().filter(|u| !u.trim().is_empty()))
+            .unwrap_or_else(|| DEFAULT_CAFOFO_URL.to_string());
         let root = env_non_empty("MANDU_MOCAMBO_ROOT")
             .or_else(|| config.mocambo.root.clone())
             .unwrap_or_default();
+        let install_name = env_non_empty("MANDU_MOCAMBO_INSTALL_NAME")
+            .or_else(|| config.mocambo.install_name.clone());
         let token_env = config
             .mocambo
             .token_env
@@ -171,7 +212,7 @@ impl MocamboStorage {
                 .filter(|secs| *secs > 0)
                 .unwrap_or(DEFAULT_TIMEOUT_SECS),
         );
-        Self::with_timeout(&url, &root, &token, timeout)
+        Ok(Self::with_timeout(&url, &root, &token, timeout)?.with_install_name(install_name))
     }
 
     /// Constrói só do ambiente (`MANDU_MOCAMBO_URL`, `MANDU_MOCAMBO_ROOT`,
@@ -272,6 +313,7 @@ impl Storage for MocamboStorage {
             .agent
             .get(&url)
             .header("Authorization", &format!("Bearer {}", self.token))
+            .header("User-Agent", &self.user_agent())
             .call()
             .map_err(|e| self.transport_error(&e, path))?;
         let status = response.status().as_u16();
@@ -301,6 +343,7 @@ impl Storage for MocamboStorage {
             .agent
             .put(&url)
             .header("Authorization", &format!("Bearer {}", self.token))
+            .header("User-Agent", &self.user_agent())
             .header("Content-Type", "application/octet-stream");
         // Escrita condicional com o último estado conhecido do destino:
         // fecha a janela entre a releitura da casca e esta gravação.
@@ -347,6 +390,7 @@ impl Storage for MocamboStorage {
             .agent
             .head(&url)
             .header("Authorization", &format!("Bearer {}", self.token))
+            .header("User-Agent", &self.user_agent())
             .call();
         match response {
             Ok(response) => match response.status().as_u16() {
@@ -420,6 +464,7 @@ impl MocamboStorage {
             .method("PROPFIND")
             .uri(&url)
             .header("Authorization", format!("Bearer {}", self.token))
+            .header("User-Agent", self.user_agent())
             .header("Depth", "1")
             .header("Content-Type", "application/xml")
             .body(())

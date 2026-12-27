@@ -112,6 +112,12 @@ pub struct MocamboConfig {
     /// Nome da variável de ambiente com o token de serviço.
     #[serde(default)]
     pub token_env: Option<String>,
+    /// Nome desta instalação (ex. `mandu-tablet`), enviado como
+    /// identificação no `User-Agent` das requisições ao Cafofo (#127).
+    /// É identificação para os logs do servidor, nunca credencial:
+    /// não substitui o token. Ausente = requisições sem o nome.
+    #[serde(default)]
+    pub install_name: Option<String>,
     /// Timeout global por requisição, em segundos (padrão 30).
     #[serde(default)]
     pub timeout_secs: Option<u64>,

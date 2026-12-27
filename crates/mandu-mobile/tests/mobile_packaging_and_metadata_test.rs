@@ -65,7 +65,19 @@ fn test_mandu_mobile_crate_manifests_and_standalone() {
     );
     let mobile_cargo = fs::read_to_string(&mobile_cargo_path).expect("ler mobile Cargo.toml");
     assert!(mobile_cargo.contains("name = \"mandu-mobile\""));
-    assert!(mobile_cargo.contains("version = \"0.7\""));
+    // O requisito do Dioxus é um pino exato da série 0.7 (mandu#121). Conferir
+    // o requisito declarado na linha da dependência, sem embutir o literal do
+    // patch — ele muda a cada bump do pino e quebrava este teste (mandu#126).
+    let dioxus_req = mobile_cargo
+        .lines()
+        .find(|line| line.trim_start().starts_with("dioxus = "))
+        .and_then(|line| line.split("version = \"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .expect("Cargo.toml do mandu-mobile deve declarar a versão do dioxus");
+    assert!(
+        dioxus_req.starts_with("=0.7."),
+        "dioxus deve estar pinado exatamente na série 0.7, requisito atual: {dioxus_req}"
+    );
 
     let dioxus_toml_path = root.join("Dioxus.toml");
     assert!(
