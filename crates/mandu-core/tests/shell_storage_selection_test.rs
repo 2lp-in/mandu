@@ -21,6 +21,30 @@ fn selecao_ausente_no_config_e_local() {
 }
 
 #[test]
+fn from_str_aceita_as_opcoes_e_rejeita_desconhecido_nomeando() {
+    // O FromStr é a porta de texto da seleção (CLI/ambiente): aceita as
+    // duas opções (caixa e espaços tolerados) e rejeita o resto com erro
+    // que nomeia o valor e as opções — nunca cai no local em silêncio.
+    use std::str::FromStr;
+
+    assert_eq!(
+        EditorStorage::from_str("local").unwrap(),
+        EditorStorage::Local
+    );
+    assert_eq!(
+        EditorStorage::from_str(" Mocambo ").unwrap(),
+        EditorStorage::Mocambo
+    );
+    let erro = EditorStorage::from_str("remoto").unwrap_err();
+    assert!(
+        erro.contains("remoto") && erro.contains("local") && erro.contains("mocambo"),
+        "erro nomeia o valor e as opções suportadas: {erro}"
+    );
+    assert_eq!(EditorStorage::Local.to_string(), "local");
+    assert_eq!(EditorStorage::Mocambo.to_string(), "mocambo");
+}
+
+#[test]
 fn toml_carrega_a_selecao_de_storage() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("config.toml");
