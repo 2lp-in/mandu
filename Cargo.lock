@@ -4891,7 +4891,7 @@ dependencies = [
 
 [[package]]
 name = "mandu-cli"
-version = "0.1.0-dev.806+20261229.769eae4"
+version = "0.1.0-dev.807+20261229.ff555cf"
 dependencies = [
  "anyhow",
  "mandu-core",
@@ -4901,7 +4901,7 @@ dependencies = [
 
 [[package]]
 name = "mandu-core"
-version = "0.1.0-dev.806+20261229.769eae4"
+version = "0.1.0-dev.807+20261229.ff555cf"
 dependencies = [
  "blake3",
  "chrono",
@@ -4979,7 +4979,7 @@ dependencies = [
 
 [[package]]
 name = "mandu-tui"
-version = "0.1.0-dev.806+20261229.769eae4"
+version = "0.1.0-dev.807+20261229.ff555cf"
 dependencies = [
  "anyhow",
  "chrono",
