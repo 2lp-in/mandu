@@ -802,8 +802,10 @@ const TOKEN_ENV_128: &str = "MANDU_MOCAMBO_TOKEN_TESTE_128";
 
 fn config_remota_128(dav: &TestDav, root: &str) -> ManduConfig {
     std::env::set_var(TOKEN_ENV_128, TOKEN);
-    let mut config = ManduConfig::default();
-    config.storage = EditorStorage::Mocambo;
+    let mut config = ManduConfig {
+        storage: EditorStorage::Mocambo,
+        ..Default::default()
+    };
     config.mocambo.url = Some(dav.base_url.clone());
     config.mocambo.root = Some(root.to_string());
     config.mocambo.token_env = Some(TOKEN_ENV_128.to_string());
@@ -888,8 +890,10 @@ fn casca_remota_selecionada_offline_erra_nomeado_ao_abrir_e_salvar() {
     let addr = listener.local_addr().unwrap();
     drop(listener);
     std::env::set_var(TOKEN_ENV_128, TOKEN);
-    let mut config = ManduConfig::default();
-    config.storage = EditorStorage::Mocambo;
+    let mut config = ManduConfig {
+        storage: EditorStorage::Mocambo,
+        ..Default::default()
+    };
     config.mocambo.url = Some(format!("http://{addr}"));
     config.mocambo.token_env = Some(TOKEN_ENV_128.to_string());
     let storage = SelectedStorage::from_config(&config).expect("construção não toca a rede");
@@ -918,8 +922,10 @@ fn casca_remota_selecionada_offline_erra_nomeado_ao_abrir_e_salvar() {
 #[test]
 fn fabrica_remota_sem_token_erra_nomeado_e_nao_toca_o_duble() {
     let dav = TestDav::start();
-    let mut config = ManduConfig::default();
-    config.storage = EditorStorage::Mocambo;
+    let mut config = ManduConfig {
+        storage: EditorStorage::Mocambo,
+        ..Default::default()
+    };
     config.mocambo.url = Some(dav.base_url.clone());
     config.mocambo.token_env = Some("MANDU_MOCAMBO_TOKEN_AUSENTE_128".to_string());
     let erro = SelectedStorage::from_config(&config).unwrap_err();

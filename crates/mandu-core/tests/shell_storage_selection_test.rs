@@ -84,8 +84,10 @@ fn fabrica_com_selecao_local_ignora_secao_mocambo() {
 fn fabrica_mocambo_sem_a_feature_erra_nomeado() {
     // Sem a feature, o remoto não existe neste binário: a fábrica falha
     // nomeando a feature, sem rede e sem cair no local em silêncio.
-    let mut config = ManduConfig::default();
-    config.storage = EditorStorage::Mocambo;
+    let config = ManduConfig {
+        storage: EditorStorage::Mocambo,
+        ..Default::default()
+    };
     let erro = SelectedStorage::from_config(&config).unwrap_err();
     assert!(
         erro.to_string().contains("storage-mocambo"),
