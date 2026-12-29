@@ -224,7 +224,9 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<DavState>>) {
             let mut xml = String::from(
                 r#"<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">"#,
             );
-            xml.push_str(&format!("<D:response><D:href>{prefix}</D:href></D:response>"));
+            xml.push_str(&format!(
+                "<D:response><D:href>{prefix}</D:href></D:response>"
+            ));
             for href in hrefs {
                 xml.push_str(&format!("<D:response><D:href>{href}</D:href></D:response>"));
             }
@@ -317,9 +319,7 @@ fn listagem_propfind_atravessa_o_duble_e_lista_filhos_diretos() {
         .with_install_name(Some("mandu-tablet".to_string()));
     storage.write(Path::new("refs/silva2024.md"), b"a").unwrap();
     storage.write(Path::new("refs/braga2023.md"), b"b").unwrap();
-    storage
-        .write(Path::new("refs/sub/fundo.md"), b"c")
-        .unwrap();
+    storage.write(Path::new("refs/sub/fundo.md"), b"c").unwrap();
 
     let entries = storage.list(Path::new("refs")).expect("PROPFIND no dublê");
     assert_eq!(
@@ -345,7 +345,11 @@ fn listagem_propfind_atravessa_o_duble_e_lista_filhos_diretos() {
         .iter()
         .filter(|d| d.starts_with("PROPFIND "))
         .collect();
-    assert_eq!(propfind.len(), 1, "um PROPFIND chegou ao dublê: {details:?}");
+    assert_eq!(
+        propfind.len(),
+        1,
+        "um PROPFIND chegou ao dublê: {details:?}"
+    );
     assert!(
         propfind[0].contains(&format!("authorization=Bearer {TOKEN}")),
         "PROPFIND leva o Bearer: {}",
