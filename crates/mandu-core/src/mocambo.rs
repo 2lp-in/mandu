@@ -109,6 +109,11 @@ impl MocamboStorage {
             ));
         }
         let mut config = ureq::config::Config::builder()
+            // PROPFIND é método de extensão WebDAV: sem esta chave o
+            // ureq-proto o recusa contra a versão HTTP antes de qualquer
+            // rede (MethodVersionMismatch) — #132. A chave só libera o
+            // método; transporte, TLS, proxy e timeout são os mesmos.
+            .allow_non_standard_methods(true)
             .timeout_global(Some(timeout))
             // Redirect não é seguido: atrás do Authelia ele é sintoma de
             // token ausente/recusado, e seguir carregaria o Authorization
@@ -459,7 +464,8 @@ impl MocamboStorage {
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<crate::shell::ListEntry>> {
         let url = self.url_for(dir)?;
         // ureq não tem verbo PROPFIND pronto: monta a requisição HTTP
-        // crua e roda pelo mesmo Agent (proxy, TLS e timeout da casa).
+        // crua e roda pelo mesmo Agent (proxy, TLS e timeout da casa),
+        // que aceita métodos não padronizados (#132).
         let request = ureq::http::Request::builder()
             .method("PROPFIND")
             .uri(&url)

@@ -630,10 +630,8 @@ fn requisicoes_levam_bearer_e_user_agent_com_nome_da_instalacao() {
     storage.write(Path::new("nota.md"), b"# Ola\n").unwrap();
     assert_eq!(storage.read(Path::new("nota.md")).unwrap(), b"# Ola\n");
     assert!(storage.exists(Path::new("nota.md")));
-    // NOTA: a listagem (PROPFIND) não entra aqui porque o `list` atual
-    // não atravessa o ureq: o ureq-proto recusa métodos de extensão
-    // (PROPFIND) em qualquer versão HTTP — defeito pré-existente do
-    // #67, ticketado à parte nesta rodada do #127.
+    // A listagem (PROPFIND) é provada à parte, na suíte do #132
+    // (`listagem_propfind_atravessa_o_duble_e_lista_filhos_diretos`).
 
     let details = dav.request_details();
     assert!(
