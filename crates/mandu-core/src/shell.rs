@@ -11,6 +11,7 @@
 //! base, não sobrescreve — grava cópia de conflito ao lado
 //! (`nome.conflito-AAAAMMDD-HHMM.ext`). Sem trava, sem merge.
 
+use crate::config::{EditorStorage, ManduConfig};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -212,6 +213,94 @@ impl Storage for MemoryStorage {
 
     fn exists(&self, path: &Path) -> bool {
         self.files.borrow().contains_key(path)
+    }
+}
+
+/// Storage da casca escolhido por configuração (#128): local ou remoto
+/// (Mocambo/WebDAV, feature `storage-mocambo`). É o storage que as
+/// interfaces entregam à [`EditorShell`]; a delegação é mecânica — cada
+/// variante responde com a semântica do storage embrulhado, inclusive o
+/// sinal de escrita condicional (`AlreadyExists`) do remoto.
+#[derive(Debug)]
+pub enum SelectedStorage {
+    /// Disco local do cofre.
+    Local(LocalStorage),
+    /// Storage remoto WebDAV (#57).
+    #[cfg(feature = "storage-mocambo")]
+    Mocambo(crate::mocambo::MocamboStorage),
+}
+
+impl SelectedStorage {
+    /// Storage local direto, sem passar pela configuração.
+    #[must_use]
+    pub fn local() -> Self {
+        Self::Local(LocalStorage)
+    }
+
+    /// Constrói o storage que a configuração seleciona (`storage` do
+    /// [`ManduConfig`]): `local` devolve o storage local sem rede;
+    /// `mocambo` constrói o remoto da seção `[mocambo]`, propagando os
+    /// erros nomeados dele (token ausente, URL inválida). Sem a feature
+    /// `storage-mocambo`, selecionar o remoto é erro nomeado — nunca
+    /// fallback silencioso pro local.
+    ///
+    /// # Errors
+    /// `Unsupported` se o remoto foi selecionado sem a feature;
+    /// os erros de [`crate::mocambo::MocamboStorage::from_config`]
+    /// quando ela está presente.
+    pub fn from_config(config: &ManduConfig) -> io::Result<Self> {
+        match config.storage {
+            EditorStorage::Local => Ok(Self::Local(LocalStorage)),
+            EditorStorage::Mocambo => Self::mocambo_from_config(config),
+        }
+    }
+
+    #[cfg(feature = "storage-mocambo")]
+    fn mocambo_from_config(config: &ManduConfig) -> io::Result<Self> {
+        crate::mocambo::MocamboStorage::from_config(config).map(Self::Mocambo)
+    }
+
+    #[cfg(not(feature = "storage-mocambo"))]
+    fn mocambo_from_config(_config: &ManduConfig) -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "storage remoto (mocambo) selecionado na configuração, mas este \
+             binário foi compilado sem a feature storage-mocambo",
+        ))
+    }
+}
+
+impl Storage for SelectedStorage {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        match self {
+            Self::Local(storage) => storage.read(path),
+            #[cfg(feature = "storage-mocambo")]
+            Self::Mocambo(storage) => storage.read(path),
+        }
+    }
+
+    fn list(&self, dir: &Path) -> io::Result<Vec<ListEntry>> {
+        match self {
+            Self::Local(storage) => storage.list(dir),
+            #[cfg(feature = "storage-mocambo")]
+            Self::Mocambo(storage) => storage.list(dir),
+        }
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        match self {
+            Self::Local(storage) => storage.write(path, bytes),
+            #[cfg(feature = "storage-mocambo")]
+            Self::Mocambo(storage) => storage.write(path, bytes),
+        }
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        match self {
+            Self::Local(storage) => storage.exists(path),
+            #[cfg(feature = "storage-mocambo")]
+            Self::Mocambo(storage) => storage.exists(path),
+        }
     }
 }
 

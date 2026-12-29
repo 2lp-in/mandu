@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use mandu_core::config::ManduConfig;
 use mandu_core::db::ManduDb;
 use mandu_core::shell::{
-    DocumentEditor, DocumentMeta, DocumentSession, EditorShell, LocalStorage, SaveOutcome,
+    DocumentEditor, DocumentMeta, DocumentSession, EditorShell, SaveOutcome, SelectedStorage,
     ShellError, Storage,
 };
 use mandu_core::vault::Vault;
@@ -71,8 +71,9 @@ pub struct TuiApp<'a> {
     pub save_as_input: String,
     pub save_as_initial: bool,
     pub is_about_open: bool,
-    /// Casca de editores (#55): única peça que fala com o storage local.
-    pub shell: EditorShell<LocalStorage>,
+    /// Casca de editores (#55): única peça que fala com o storage —
+    /// local ou remoto, conforme a seleção da configuração (#128).
+    pub shell: EditorShell<SelectedStorage>,
     /// Sessão do documento aberto, com o hash base para a regra de
     /// conflito (#56). Sincronizada com `current_file` pela casca.
     pub session: Option<DocumentSession>,
@@ -151,60 +152,77 @@ impl TuiApp<'_> {
             }
         }
 
-        let mut shell = EditorShell::new(LocalStorage);
+        // Storage da casca pela seleção da configuração (#128): se o
+        // remoto foi selecionado e a construção falhou (sem token, sem a
+        // feature), o erro vai nomeado para o status e o arquivo não é
+        // aberto — cair no local em silêncio criaria um documento local
+        // fantasma com o mesmo caminho relativo.
+        let (mut shell, storage_error) = match SelectedStorage::from_config(&cfg) {
+            Ok(storage) => (EditorShell::new(storage), None),
+            Err(error) => (
+                EditorShell::new(SelectedStorage::local()),
+                Some(format!("Storage remoto indisponível: {error}")),
+            ),
+        };
         shell.register_editor(MARKDOWN_EDITOR_DESCRIPTOR);
         shell.register_editor(PLANILHA_EDITOR_DESCRIPTOR);
         let mut session = None;
-        let mut status_message = shell_refs_note;
+        let mut status_message = storage_error.clone().or(shell_refs_note);
         let mut planilha = None;
 
         if let Some(ref path) = file_path {
-            match shell.open(path) {
-                Ok((document, opened_session))
-                    if PLANILHA_EDITOR_DESCRIPTOR.accepts(&document.meta) =>
-                {
-                    let mut grade = PlanilhaEditor::new();
-                    if grade.load(document).is_ok() {
-                        carregar_schema_sidecar(&shell, path, &mut grade);
-                        planilha = Some(grade);
-                        session = Some(opened_session);
-                    } else {
-                        status_message = Some(format!(
-                            "Não foi possível abrir a planilha: {}",
-                            path.display()
-                        ));
-                    }
-                }
-                Ok((document, opened_session)) => {
-                    let mut loaded = Editor::new();
-                    if loaded.load(document).is_ok() {
-                        let note = Vault::parse_note_content(path, &loaded.get_text());
-                        word_count = note.word_count;
-                        editor = loaded;
-                        session = Some(opened_session);
-
-                        if let Some(ref d) = db {
-                            let path_str = path.to_string_lossy();
-                            backlink_count = d.get_backlinks(&path_str).map_or(0, |b| b.len());
+            if storage_error.is_some() {
+                // Erro da seleção remota já está no status; buffer vazio
+                // e intacto, nenhuma sessão aberta.
+            } else {
+                match shell.open(path) {
+                    Ok((document, opened_session))
+                        if PLANILHA_EDITOR_DESCRIPTOR.accepts(&document.meta) =>
+                    {
+                        let mut grade = PlanilhaEditor::new();
+                        if grade.load(document).is_ok() {
+                            carregar_schema_sidecar(&shell, path, &mut grade);
+                            planilha = Some(grade);
+                            session = Some(opened_session);
+                        } else {
+                            status_message = Some(format!(
+                                "Não foi possível abrir a planilha: {}",
+                                path.display()
+                            ));
                         }
-                    } else {
-                        // Sem sessão com base: o primeiro salvamento cai na
-                        // regra de conflito e preserva o original, em vez de
-                        // sobrescrevê-lo com o buffer vazio.
-                        status_message = Some(format!(
-                            "Arquivo não é texto UTF-8 válido: {}",
-                            path.display()
-                        ));
                     }
-                }
-                Err(ShellError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                    session = Some(shell.open_new(path));
-                }
-                Err(ShellError::UnsupportedEditor { name, mime }) => {
-                    status_message = Some(format!("Nenhum editor registrado para {name} ({mime})"));
-                }
-                Err(error) => {
-                    status_message = Some(format!("Erro ao abrir arquivo: {error}"));
+                    Ok((document, opened_session)) => {
+                        let mut loaded = Editor::new();
+                        if loaded.load(document).is_ok() {
+                            let note = Vault::parse_note_content(path, &loaded.get_text());
+                            word_count = note.word_count;
+                            editor = loaded;
+                            session = Some(opened_session);
+
+                            if let Some(ref d) = db {
+                                let path_str = path.to_string_lossy();
+                                backlink_count = d.get_backlinks(&path_str).map_or(0, |b| b.len());
+                            }
+                        } else {
+                            // Sem sessão com base: o primeiro salvamento cai na
+                            // regra de conflito e preserva o original, em vez de
+                            // sobrescrevê-lo com o buffer vazio.
+                            status_message = Some(format!(
+                                "Arquivo não é texto UTF-8 válido: {}",
+                                path.display()
+                            ));
+                        }
+                    }
+                    Err(ShellError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                        session = Some(shell.open_new(path));
+                    }
+                    Err(ShellError::UnsupportedEditor { name, mime }) => {
+                        status_message =
+                            Some(format!("Nenhum editor registrado para {name} ({mime})"));
+                    }
+                    Err(error) => {
+                        status_message = Some(format!("Erro ao abrir arquivo: {error}"));
+                    }
                 }
             }
         }
@@ -1365,7 +1383,7 @@ impl TuiApp<'_> {
 /// texto livre e o erro vai para o status de quem chamou decidir — aqui,
 /// silencioso por ser opcional (SPEC-002 seção 5).
 fn carregar_schema_sidecar(
-    shell: &EditorShell<LocalStorage>,
+    shell: &EditorShell<SelectedStorage>,
     path: &std::path::Path,
     grade: &mut PlanilhaEditor,
 ) {
