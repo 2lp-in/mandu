@@ -195,13 +195,42 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<DavState>>) {
                 respond(&mut stream, 204, "No Content", Some(&etag), b"");
             }
         }
-        "PROPFIND" => respond(
-            &mut stream,
-            207,
-            "Multi-Status",
-            None,
-            br#"<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:"></D:multistatus>"#,
-        ),
+        "PROPFIND" => {
+            // 207 multistatus gerado dos arquivos gravados (#132): a
+            // coleção, os filhos diretos (arquivo ou subdiretório) e os
+            // netos entram no XML; o parse do storage filtra os netos.
+            let prefix = format!("{path}/");
+            let mut hrefs: Vec<String> = Vec::new();
+            let mut dirs: Vec<String> = Vec::new();
+            for key in state.files.keys() {
+                let Some(rest) = key.strip_prefix(&prefix) else {
+                    continue;
+                };
+                if let Some((dir, _)) = rest.split_once('/') {
+                    let dir_href = format!("{prefix}{dir}/");
+                    if !dirs.contains(&dir_href) {
+                        dirs.push(dir_href);
+                    }
+                } else {
+                    hrefs.push(key.clone());
+                }
+            }
+            if hrefs.is_empty() && dirs.is_empty() {
+                respond(&mut stream, 404, "Not Found", None, b"ausente");
+                return;
+            }
+            hrefs.extend(dirs);
+            hrefs.sort();
+            let mut xml = String::from(
+                r#"<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">"#,
+            );
+            xml.push_str(&format!("<D:response><D:href>{prefix}</D:href></D:response>"));
+            for href in hrefs {
+                xml.push_str(&format!("<D:response><D:href>{href}</D:href></D:response>"));
+            }
+            xml.push_str("</D:multistatus>");
+            respond(&mut stream, 207, "Multi-Status", None, xml.as_bytes());
+        }
         _ => respond(&mut stream, 405, "Method Not Allowed", None, b""),
     }
 }
@@ -275,6 +304,76 @@ fn escreve_le_e_confere_existencia_na_raiz_configurada() {
         storage.read(Path::new("nota.md")).unwrap(),
         b"# Ola de novo\n"
     );
+}
+
+#[test]
+fn listagem_propfind_atravessa_o_duble_e_lista_filhos_diretos() {
+    // #132: o PROPFIND tem que atravessar o transporte e voltar com os
+    // filhos diretos do diretório — arquivo e subdiretório, sem netos
+    // e sem a própria coleção.
+    let dav = TestDav::start();
+    let storage = dav
+        .storage("Drive/Notas")
+        .with_install_name(Some("mandu-tablet".to_string()));
+    storage.write(Path::new("refs/silva2024.md"), b"a").unwrap();
+    storage.write(Path::new("refs/braga2023.md"), b"b").unwrap();
+    storage
+        .write(Path::new("refs/sub/fundo.md"), b"c")
+        .unwrap();
+
+    let entries = storage.list(Path::new("refs")).expect("PROPFIND no dublê");
+    assert_eq!(
+        entries,
+        vec![
+            mandu_core::shell::ListEntry {
+                path: Path::new("refs/braga2023.md").to_path_buf(),
+                is_dir: false,
+            },
+            mandu_core::shell::ListEntry {
+                path: Path::new("refs/silva2024.md").to_path_buf(),
+                is_dir: false,
+            },
+            mandu_core::shell::ListEntry {
+                path: Path::new("refs/sub").to_path_buf(),
+                is_dir: true,
+            },
+        ]
+    );
+
+    let details = dav.request_details();
+    let propfind: Vec<&String> = details
+        .iter()
+        .filter(|d| d.starts_with("PROPFIND "))
+        .collect();
+    assert_eq!(propfind.len(), 1, "um PROPFIND chegou ao dublê: {details:?}");
+    assert!(
+        propfind[0].contains(&format!("authorization=Bearer {TOKEN}")),
+        "PROPFIND leva o Bearer: {}",
+        propfind[0]
+    );
+    assert!(
+        propfind[0].contains("user-agent=Mandu/") && propfind[0].contains("(mandu-tablet)"),
+        "PROPFIND leva o User-Agent com install_name: {}",
+        propfind[0]
+    );
+}
+
+#[test]
+fn listagem_com_token_errado_e_erro_de_permissao_nomeado() {
+    // #132: 401 na listagem vira PermissionDenied, sem vazar o token.
+    let dav = TestDav::start();
+    let storage = MocamboStorage::new(&dav.base_url, "", "token-errado-secreto").unwrap();
+    let erro = storage.list(Path::new("refs")).unwrap_err();
+    assert_eq!(erro.kind(), io::ErrorKind::PermissionDenied);
+    assert!(!erro.to_string().contains("token-errado-secreto"), "{erro}");
+}
+
+#[test]
+fn listagem_de_diretorio_ausente_e_nao_encontrado() {
+    let dav = TestDav::start();
+    let storage = dav.storage("");
+    let erro = storage.list(Path::new("nada")).unwrap_err();
+    assert_eq!(erro.kind(), io::ErrorKind::NotFound);
 }
 
 #[test]
