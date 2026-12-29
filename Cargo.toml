@@ -18,7 +18,7 @@ default-members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-dev.808+20261229.f71259a"
+version = "0.1.0-dev.809+20261229.e5e8fd6"
 edition = "2021"
 authors = ["Lumen Pink <hi@lumen.pink>"]
 license = "GPL-3.0-or-later"
