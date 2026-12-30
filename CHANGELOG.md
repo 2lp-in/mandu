@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Edição de documentos sobre o storage remoto (mandu#128): a casca de editores usa o storage selecionado por configuração — `storage = "local"` (padrão) ou `storage = "mocambo"` no `config.toml` — pela fábrica `SelectedStorage::from_config`; a TUI abre, edita e salva no Cafofo com a mesma semântica de conflito (cópia ao lado, sem sobrescrever), e falha nomeada sem fallback silencioso quando o remoto não está disponível ou o binário não tem a feature `storage-mocambo`. Spec em `docs/dev/storage-mocambo-webdav.md`.
+
 ### Changed
 - Storage WebDAV reapontado para o Cafofo (mandu#127): endpoint padrão `https://cafofo.lohn.in` em `MocamboStorage::from_config` (config e `MANDU_MOCAMBO_URL` sobrescrevem; sem token segue erro nomeado sem rede), nome da instalação (`install_name` / `MANDU_MOCAMBO_INSTALL_NAME`) identificado no `User-Agent` das requisições. Spec em `docs/dev/storage-mocambo-webdav.md`.
 

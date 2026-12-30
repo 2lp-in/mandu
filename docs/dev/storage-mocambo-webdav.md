@@ -293,3 +293,55 @@ User-Agent com `install_name`, e 401 na listagem virando
   existente vira conflito pela regra do #56. Limpo o resíduo, 8/8 verde.
   CI roda em checkout limpo; corrigir o isolamento desse teste é ticket
   próprio, não deste marco.
+
+## #128 — Edição sobre o storage remoto (seleção local × remoto da casca)
+
+Até o #127, o `MocamboStorage` só era instanciado pela coleta de
+referências (#67); a casca de editores na interface era
+`EditorShell<LocalStorage>` fixo. Este marco liga os dois: a usuária
+escolhe por configuração qual storage a casca usa para abrir e salvar
+documentos.
+
+### Seleção por configuração
+
+- Campo `storage` no `config.toml` (`storage = "local" | "mocambo"`),
+  tipo `EditorStorage` em `mandu_core::config`; ausente = `local`, que é
+  o comportamento histórico. Valor desconhecido falha na carga do TOML,
+  como nos demais enums da configuração.
+- A seleção só diz *qual* storage: endpoint, raiz, nome da instalação e
+  token continuam vindo da seção `[mocambo]` e do ambiente (#57/#127).
+  Nenhum servidor nem nome é embutido neste marco.
+
+### Storage despachante (`mandu_core::shell::SelectedStorage`)
+
+- Enum `Local(LocalStorage)` | `Mocambo(MocamboStorage)` que implementa
+  `Storage` por delegação; a variante remota existe só com a feature
+  `storage-mocambo`. `EditorShell<SelectedStorage>` é a casca que as
+  interfaces passam a segurar.
+- Fábrica `SelectedStorage::from_config(&ManduConfig)`:
+  - `local` → storage local, sem rede;
+  - `mocambo` sem a feature → erro nomeado (`InvalidInput`: binário
+    compilado sem `storage-mocambo`), sem rede;
+  - `mocambo` com a feature → `MocamboStorage::from_config`, com os
+    erros nomeados dele (token ausente nomeando a variável, URL
+    inválida).
+
+### Fiação na TUI
+
+- `TuiApp.shell` é `EditorShell<SelectedStorage>`, construída da
+  configuração carregada na abertura. Se a seleção é remota e a
+  construção falha, a TUI abre com o erro nomeado na barra de status e
+  **não abre o arquivo**: nada de fallback silencioso pro storage local
+  (fail-fast; abrir o mesmo caminho relativo no disco criaria um
+  documento local fantasma).
+- GUI, web, mobile e servidor não usam a casca hoje (nenhum
+  `EditorShell` fora de core/TUI); quando fiarem a edição, entram pelo
+  mesmo `SelectedStorage`.
+
+### Conflito e offline no modo remoto
+
+Sem regra nova: vale o contrato da casca (#56) com a escrita
+condicional do #57 — hash base da `DocumentSession` manda, ETag fecha a
+janela final, 412 vira cópia de conflito. Offline ou sem rede ao abrir
+ou salvar devolve o erro nomeado do storage (`Mocambo inacessível…`) e
+nada é gravado; o buffer do editor fica intacto, sem cache nem fila.

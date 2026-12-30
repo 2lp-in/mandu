@@ -95,6 +95,42 @@ where
     }
 }
 
+/// Qual storage a casca de editores usa para abrir e salvar documentos
+/// (#128): o disco local do cofre ou o storage remoto WebDAV configurado
+/// na seção `[mocambo]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EditorStorage {
+    /// Disco local do cofre (padrão histórico).
+    #[default]
+    Local,
+    /// Storage remoto WebDAV (#57), o Cafofo na configuração vigente.
+    Mocambo,
+}
+
+impl std::fmt::Display for EditorStorage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Local => write!(f, "local"),
+            Self::Mocambo => write!(f, "mocambo"),
+        }
+    }
+}
+
+impl FromStr for EditorStorage {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "local" => Ok(Self::Local),
+            "mocambo" => Ok(Self::Mocambo),
+            other => Err(format!(
+                "Storage inválido '{other}'. Opções suportadas: 'local' ou 'mocambo'."
+            )),
+        }
+    }
+}
+
 /// Configuração do storage Mocambo via WebDAV (#57), seção `[mocambo]`.
 ///
 /// O token de serviço **não** mora aqui: `token_env` guarda só o nome da
@@ -128,6 +164,10 @@ pub struct MocamboConfig {
 pub struct ManduConfig {
     pub default_vault: Option<PathBuf>,
     pub editor_command: Option<String>,
+    /// Storage da casca de editores (#128): `local` (padrão) ou
+    /// `mocambo` (remoto, seção `[mocambo]`).
+    #[serde(default)]
+    pub storage: EditorStorage,
     #[serde(default)]
     pub update: UpdateConfig,
     #[serde(default)]

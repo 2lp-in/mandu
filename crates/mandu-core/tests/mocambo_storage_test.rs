@@ -789,3 +789,153 @@ fn secao_mocambo_do_toml_carrega_sem_token() {
         "install_name da seção [mocambo] carrega do TOML (#127)"
     );
 }
+
+// ---------------------------------------------------------------------
+// #128: casca sobre o storage remoto selecionado por configuração.
+// A fábrica `SelectedStorage::from_config` com `storage = "mocambo"`
+// devolve a variante remota, e a casca abre/edita/salva sobre ela.
+
+use mandu_core::config::EditorStorage;
+use mandu_core::shell::SelectedStorage;
+
+const TOKEN_ENV_128: &str = "MANDU_MOCAMBO_TOKEN_TESTE_128";
+
+fn config_remota_128(dav: &TestDav, root: &str) -> ManduConfig {
+    std::env::set_var(TOKEN_ENV_128, TOKEN);
+    let mut config = ManduConfig {
+        storage: EditorStorage::Mocambo,
+        ..Default::default()
+    };
+    config.mocambo.url = Some(dav.base_url.clone());
+    config.mocambo.root = Some(root.to_string());
+    config.mocambo.token_env = Some(TOKEN_ENV_128.to_string());
+    config
+}
+
+fn shell_remota_128(dav: &TestDav, root: &str) -> EditorShell<SelectedStorage> {
+    let storage = SelectedStorage::from_config(&config_remota_128(dav, root))
+        .expect("fábrica com seleção remota");
+    assert!(
+        matches!(storage, SelectedStorage::Mocambo(_)),
+        "seleção mocambo devolve a variante remota"
+    );
+    let mut shell = EditorShell::new(storage);
+    shell.register_editor(mandu_core::shell::EditorDescriptor {
+        id: "markdown",
+        extensions: &["md"],
+        mime_types: &["text/markdown"],
+    });
+    shell
+}
+
+#[test]
+fn casca_remota_selecionada_abre_edita_e_salva_no_duble() {
+    let dav = TestDav::start();
+    dav.external_write("/dav/Notas/nota.md", b"# base\n");
+    let shell = shell_remota_128(&dav, "Notas");
+
+    let (doc, mut session) = shell.open(Path::new("nota.md")).expect("abrir remoto");
+    assert_eq!(doc.bytes, b"# base\n");
+
+    let outcome = shell
+        .save_at(&mut session, b"# editado\n", "20261229-1000")
+        .expect("salvar remoto");
+    assert!(matches!(outcome, SaveOutcome::Saved { .. }));
+    assert_eq!(
+        dav.stored("/dav/Notas/nota.md").unwrap(),
+        b"# editado\n",
+        "conteúdo editado conferido no dublê"
+    );
+}
+
+#[test]
+fn casca_remota_selecionada_cria_arquivo_novo_no_duble() {
+    let dav = TestDav::start();
+    let shell = shell_remota_128(&dav, "Notas");
+    let mut session = shell.open_new(Path::new("nova.md"));
+    let outcome = shell
+        .save_at(&mut session, b"# nova\n", "20261229-1001")
+        .expect("criar remoto");
+    assert!(matches!(outcome, SaveOutcome::Saved { .. }));
+    assert_eq!(dav.stored("/dav/Notas/nova.md").unwrap(), b"# nova\n");
+}
+
+#[test]
+fn casca_remota_selecionada_conflito_externo_vira_copia_sem_sobrescrever() {
+    let dav = TestDav::start();
+    dav.external_write("/dav/Notas/nota.md", b"# base\n");
+    let shell = shell_remota_128(&dav, "Notas");
+    let (_doc, mut session) = shell.open(Path::new("nota.md")).expect("abrir remoto");
+
+    // Mudança externa entre abrir e salvar: cópia de conflito, e o
+    // conteúdo externo fica intacto no dublê.
+    dav.external_write("/dav/Notas/nota.md", b"# externo\n");
+    let outcome = shell
+        .save_at(&mut session, b"# meu\n", "20261229-1002")
+        .expect("conflito não é erro");
+    assert!(outcome.is_conflict(), "{outcome:?}");
+    assert_eq!(dav.stored("/dav/Notas/nota.md").unwrap(), b"# externo\n");
+    assert_eq!(
+        dav.stored("/dav/Notas/nota.conflito-20261229-1002.md")
+            .unwrap(),
+        b"# meu\n"
+    );
+}
+
+#[test]
+fn casca_remota_selecionada_offline_erra_nomeado_ao_abrir_e_salvar() {
+    // Servidor fora do ar: abrir e salvar falham com o erro nomeado do
+    // storage, e nada é gravado (sem cache nem fila silenciosa).
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    std::env::set_var(TOKEN_ENV_128, TOKEN);
+    let mut config = ManduConfig {
+        storage: EditorStorage::Mocambo,
+        ..Default::default()
+    };
+    config.mocambo.url = Some(format!("http://{addr}"));
+    config.mocambo.token_env = Some(TOKEN_ENV_128.to_string());
+    let storage = SelectedStorage::from_config(&config).expect("construção não toca a rede");
+    let mut shell = EditorShell::new(storage);
+    shell.register_editor(mandu_core::shell::EditorDescriptor {
+        id: "markdown",
+        extensions: &["md"],
+        mime_types: &["text/markdown"],
+    });
+
+    let erro = shell.open(Path::new("nota.md")).unwrap_err();
+    assert!(
+        erro.to_string().contains("Mocambo inacessível"),
+        "abrir offline nomeia o destino: {erro}"
+    );
+    let mut session = shell.open_new(Path::new("nova.md"));
+    let erro = shell
+        .save_at(&mut session, b"x", "20261229-1003")
+        .unwrap_err();
+    assert!(
+        erro.to_string().contains("Mocambo inacessível"),
+        "salvar offline nomeia o destino: {erro}"
+    );
+}
+
+#[test]
+fn fabrica_remota_sem_token_erra_nomeado_e_nao_toca_o_duble() {
+    let dav = TestDav::start();
+    let mut config = ManduConfig {
+        storage: EditorStorage::Mocambo,
+        ..Default::default()
+    };
+    config.mocambo.url = Some(dav.base_url.clone());
+    config.mocambo.token_env = Some("MANDU_MOCAMBO_TOKEN_AUSENTE_128".to_string());
+    let erro = SelectedStorage::from_config(&config).unwrap_err();
+    assert!(
+        erro.to_string().contains("MANDU_MOCAMBO_TOKEN_AUSENTE_128"),
+        "erro nomeia a variável do token: {erro}"
+    );
+    assert!(
+        dav.requests().is_empty(),
+        "sem token é erro local, sem rede: {:?}",
+        dav.requests()
+    );
+}
