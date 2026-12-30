@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Tela de configuração do storage Cafofo (mandu#129): prova de conexão nomeada no core (`probe_connection`/`ConnectionVerdict`: ok, sem token, token recusado, raiz não encontrada, inacessível, configuração inválida — mensagens prontas pra interface, sem segredo) e modal Ctrl+K na TUI que lê e salva a seção `[mocambo]` pela fonte única (`save_global()`), com edição dos campos, estado do token só como nome da variável e presença, e o veredito da prova na tela. Spec em `docs/dev/storage-mocambo-webdav.md`.
 - Edição de documentos sobre o storage remoto (mandu#128): a casca de editores usa o storage selecionado por configuração — `storage = "local"` (padrão) ou `storage = "mocambo"` no `config.toml` — pela fábrica `SelectedStorage::from_config`; a TUI abre, edita e salva no Cafofo com a mesma semântica de conflito (cópia ao lado, sem sobrescrever), e falha nomeada sem fallback silencioso quando o remoto não está disponível ou o binário não tem a feature `storage-mocambo`. Spec em `docs/dev/storage-mocambo-webdav.md`.
 
 ### Changed
