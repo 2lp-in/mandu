@@ -197,6 +197,13 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<DavState>>) {
         }
         "PROPFIND" => {
             // Convenção do dublê (#129): coleção sob o segmento
+            // `raiz-quebrada` é um servidor quebrado — 500, erro que
+            // não é transporte nem status nomeado (401/404).
+            if path.contains("raiz-quebrada") {
+                respond(&mut stream, 500, "Internal Server Error", None, b"quebrado");
+                return;
+            }
+            // Convenção do dublê (#129): coleção sob o segmento
             // `raiz-ausente` não existe — 404 como o servidor real faz
             // com uma raiz configurada errada.
             if path.contains("raiz-ausente") {
@@ -1049,6 +1056,26 @@ fn prova_de_conexao_config_invalida_quando_url_invalida() {
         matches!(veredito, ConnectionVerdict::ConfigInvalida(_)),
         "URL sem esquema é configuração inválida nomeada: {veredito:?}"
     );
+}
+
+#[test]
+fn prova_de_conexao_erro_inesperado_do_servidor_nao_eh_inacessivel() {
+    // Um 500 do servidor não é erro de transporte: o veredito nomeia
+    // a resposta inesperada (ConfigInvalida com o motivo), e não cai
+    // no Inacessivel, que é só do erro "Mocambo inacessível".
+    let dav = TestDav::start();
+    std::env::set_var(TOKEN_ENV_129, TOKEN);
+    let config = config_prova_129(&dav.base_url, "raiz-quebrada", TOKEN_ENV_129);
+    let veredito = probe_connection(&config);
+    match &veredito {
+        ConnectionVerdict::ConfigInvalida(motivo) => {
+            assert!(
+                motivo.contains("HTTP 500"),
+                "o motivo nomeia a resposta inesperada: {motivo}"
+            );
+        }
+        outro => panic!("500 do servidor é ConfigInvalida, não {outro:?}"),
+    }
 }
 
 #[test]
