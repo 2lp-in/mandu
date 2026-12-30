@@ -235,6 +235,36 @@ dublê; `from_config` sem URL → endpoint padrão `https://cafofo.lohn.in`
 (só construção, sem rede real). A prova viva contra o Cafofo real, com
 tokens reais por instalação, é ticket próprio desta frente (#131).
 
+## #132 — Listagem PROPFIND atravessando o ureq
+
+O `ureq-proto` valida o método contra a versão HTTP e, por padrão, recusa
+métodos de extensão como `PROPFIND` antes de qualquer rede
+(`MethodVersionMismatch`). A correção fica dentro da stack atual: o
+`Agent` do storage é construído com `allow_non_standard_methods(true)`
+(configuração do ureq 3.x já presente no `Cargo.lock`, sem dependência
+nova), o que libera métodos não padronizados mantendo o mesmo transporte
+— mesmo TLS (platform-verifier), mesmo tratamento de proxy (loopback sem
+proxy de ambiente), mesmo timeout global e `max_redirects(0)` (redirect
+continua desligado e vira erro nomeado pelo `status_error`).
+
+O `list`/`list_dir` segue montando a requisição `PROPFIND` com
+`Depth: 1`, `Authorization: Bearer <token>` e `User-Agent` com o
+`install_name` quando configurado. Status seguem nomeados: 207 faz o
+parse do multistatus, 401/403 viram `PermissionDenied`, 404 vira
+`NotFound`; sem token, a construção continua falhando localmente, sem
+rede. Nenhum endpoint, raiz, nome de instalação ou token é hardcoded
+neste caminho: todos vêm da configuração (`[mocambo]`, ambiente ou
+construtor), como no #127.
+
+### Provas do #132
+
+A suíte do dublê (`mocambo_storage_test.rs`) ganha a listagem de ponta a
+ponta: o dublê responde 207 multistatus gerado dos arquivos gravados, e
+o teste prova as entradas filhas (arquivo e subdiretório, excluindo
+netos e a própria coleção), o `PROPFIND` registrado com Bearer e
+User-Agent com `install_name`, e 401 na listagem virando
+`PermissionDenied`.
+
 ## Resultado da validação (2026-12-12, branch do #57)
 
 - `mocambo_storage_test`: 13 testes verdes contra servidor HTTP local com a
