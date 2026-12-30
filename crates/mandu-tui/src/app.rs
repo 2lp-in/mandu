@@ -27,6 +27,35 @@ pub struct SearchModalState {
     pub all_items: Vec<SearchItem>,
 }
 
+/// Estado do modal de configuração do storage (#129): os quatro campos
+/// editáveis da seção `[mocambo]`, o campo em foco, o estado do token
+/// (nome da variável e presença — nunca o valor) e o último veredito da
+/// prova de conexão.
+#[derive(Debug, Clone, Default)]
+pub struct StorageConfigModalState {
+    pub url: String,
+    pub root: String,
+    pub install_name: String,
+    pub token_env: String,
+    /// Campo em foco: 0=URL, 1=raiz, 2=nome da instalação, 3=variável
+    /// do token.
+    pub field_index: usize,
+    pub token_state: String,
+    pub verdict: Option<String>,
+}
+
+impl StorageConfigModalState {
+    /// Campo de texto em foco, para edição por tecla.
+    pub fn field_mut(&mut self) -> &mut String {
+        match self.field_index {
+            0 => &mut self.url,
+            1 => &mut self.root,
+            2 => &mut self.install_name,
+            _ => &mut self.token_env,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct CitationModalState {
     pub query: String,
@@ -60,6 +89,11 @@ pub struct TuiApp<'a> {
     pub citation: CitationModalState,
     pub is_peek_open: bool,
     pub peek_content: Option<mandu_core::peek::PeekContent>,
+    /// Configuração carregada na abertura (hierárquica): é a fonte que o
+    /// modal do storage (#129) edita e salva.
+    pub config: ManduConfig,
+    pub is_storage_config_open: bool,
+    pub storage_config: StorageConfigModalState,
     pub status_message: Option<String>,
     pub db: Option<ManduDb>,
     pub last_edit_time: Option<std::time::Instant>,
@@ -249,6 +283,9 @@ impl TuiApp<'_> {
             citation: CitationModalState::default(),
             is_peek_open: false,
             peek_content: None,
+            config: cfg,
+            is_storage_config_open: false,
+            storage_config: StorageConfigModalState::default(),
             status_message,
             db,
             last_edit_time: None,
@@ -1035,6 +1072,128 @@ impl TuiApp<'_> {
     }
 
     /// Processa eventos de teclado sem utilizar teclas de função (F1-F12)
+    /// Abre/fecha o modal de configuração do storage (#129). Ao abrir,
+    /// os campos nascem da configuração carregada e o estado do token é
+    /// resolvido (nome da variável e presença — nunca o valor).
+    pub fn toggle_storage_config_modal(&mut self) {
+        if self.is_storage_config_open {
+            self.is_storage_config_open = false;
+            return;
+        }
+        let mocambo = &self.config.mocambo;
+        self.storage_config.url = mocambo.url.clone().unwrap_or_default();
+        self.storage_config.root = mocambo.root.clone().unwrap_or_default();
+        self.storage_config.install_name = mocambo.install_name.clone().unwrap_or_default();
+        self.storage_config.token_env = mocambo
+            .token_env
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_TOKEN_ENV_NAME.to_string());
+        self.storage_config.field_index = 0;
+        self.storage_config.verdict = None;
+        self.storage_config.token_state = storage_token_state(&self.config);
+        self.is_storage_config_open = true;
+    }
+
+    /// Aplica os campos do modal sobre uma configuração (vazio vira
+    /// ausência): é a mesma aplicação do salvamento e da prova, pra tela
+    /// e teste nunca divergirem do que seria gravado.
+    fn apply_storage_fields(&self, config: &mut ManduConfig) {
+        fn clean(value: &str) -> Option<String> {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        config.mocambo.url = clean(&self.storage_config.url);
+        config.mocambo.root = clean(&self.storage_config.root);
+        config.mocambo.install_name = clean(&self.storage_config.install_name);
+        config.mocambo.token_env = clean(&self.storage_config.token_env);
+    }
+
+    /// Salva a configuração do storage (#129): aplica os campos sobre a
+    /// configuração carregada e grava pelo `save_global` do core, a
+    /// fonte única. O valor do token nunca passa por aqui — só o nome
+    /// da variável.
+    pub fn save_storage_config(&mut self) {
+        let mut config = self.config.clone();
+        self.apply_storage_fields(&mut config);
+        self.config = config;
+        match self.config.save_global() {
+            Ok(path) => {
+                self.status_message = Some(format!(
+                    "Storage: configuração do storage salva em {}",
+                    path.display()
+                ));
+                self.storage_config.token_state = storage_token_state(&self.config);
+            }
+            Err(error) => {
+                self.status_message =
+                    Some(format!("Erro ao salvar a configuração do storage: {error}"));
+            }
+        }
+    }
+
+    /// Prova de conexão com os valores da tela (#129): roda a prova do
+    /// core sobre a configuração que os campos formam, sem precisar
+    /// salvar antes. Sem a feature `storage-mocambo`, o veredito nomeia
+    /// a feature ausente — nunca um ok falso.
+    pub fn test_storage_connection(&mut self) {
+        let mut probe_config = self.config.clone();
+        self.apply_storage_fields(&mut probe_config);
+        self.storage_config.token_state = storage_token_state(&probe_config);
+        #[cfg(feature = "storage-mocambo")]
+        {
+            self.storage_config.verdict =
+                Some(mandu_core::mocambo::probe_connection(&probe_config).message());
+        }
+        #[cfg(not(feature = "storage-mocambo"))]
+        {
+            self.storage_config.verdict = Some(
+                "Teste de conexão indisponível: este binário foi compilado sem a feature storage-mocambo"
+                    .to_string(),
+            );
+        }
+    }
+
+    /// Teclas do modal do storage (#129): Tab/Shift-Tab troca de campo,
+    /// Enter testa a conexão, Ctrl+S salva, Esc fecha. Toda tecla é
+    /// consumida com o modal aberto.
+    fn handle_storage_config_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            if matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S')) {
+                self.save_storage_config();
+            }
+            return true;
+        }
+        match key.code {
+            KeyCode::Esc => {
+                self.is_storage_config_open = false;
+            }
+            KeyCode::Tab => {
+                self.storage_config.field_index = (self.storage_config.field_index + 1) % 4;
+            }
+            KeyCode::BackTab => {
+                self.storage_config.field_index = (self.storage_config.field_index + 3) % 4;
+            }
+            KeyCode::Enter => {
+                self.test_storage_connection();
+            }
+            KeyCode::Backspace => {
+                self.storage_config.field_mut().pop();
+            }
+            KeyCode::Char(c)
+                if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
+            {
+                self.storage_config.field_mut().push(c);
+            }
+            _ => {}
+        }
+        true
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> bool {
         if self.is_save_as_open {
             match key.code {
@@ -1071,6 +1230,10 @@ impl TuiApp<'_> {
                 }
                 _ => return true,
             }
+        }
+
+        if self.is_storage_config_open {
+            return self.handle_storage_config_key(key);
         }
 
         // Atalhos globais com Control (Zero Teclas de Função)
@@ -1129,6 +1292,10 @@ impl TuiApp<'_> {
                 }
                 KeyCode::Char('i') => {
                     self.is_about_open = !self.is_about_open;
+                    return true;
+                }
+                KeyCode::Char('k') if self.planilha.is_none() => {
+                    self.toggle_storage_config_modal();
                     return true;
                 }
                 _ => {}
@@ -1407,6 +1574,30 @@ fn carregar_schema_sidecar(
 /// Sem a feature `storage-mocambo` não há casca: a coleta é vazia e a
 /// nota é `None`. A variante vazia mantém a chamada incondicional no
 /// construtor, sem `mut` ocioso nem `#[allow]` mascarando lint (#96).
+/// Nome padrão da variável do token quando a configuração não nomeia
+/// outra — o mesmo padrão do core (`DEFAULT_TOKEN_ENV` em
+/// `mandu_core::mocambo`), repetido aqui porque o estado da tela (nome
+/// e presença) não precisa da feature do storage.
+const DEFAULT_TOKEN_ENV_NAME: &str = "MANDU_MOCAMBO_TOKEN";
+
+/// Estado do token pra tela do #129: nome efetivo da variável e
+/// presença, resolvidos da configuração — a mesma resolução do core
+/// (`token_env_name`/`token_present`). Nunca devolve o valor.
+fn storage_token_state(config: &ManduConfig) -> String {
+    let name = config
+        .mocambo
+        .token_env
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_TOKEN_ENV_NAME.to_string());
+    let present = std::env::var(&name).is_ok_and(|value| !value.trim().is_empty());
+    if present {
+        format!("configurado (variável {name})")
+    } else {
+        format!("ausente (variável {name})")
+    }
+}
+
 #[cfg(feature = "storage-mocambo")]
 fn collect_shell_references(
     cfg: &ManduConfig,

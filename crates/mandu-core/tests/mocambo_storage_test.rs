@@ -223,7 +223,19 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<DavState>>) {
                 }
             }
             if hrefs.is_empty() && dirs.is_empty() {
-                respond(&mut stream, 404, "Not Found", None, b"ausente");
+                // Sem filhos gravados: o segmento `nada` é o marcador de
+                // coleção inexistente da suíte do #132 (404); qualquer
+                // outra coleção existe e está vazia — o servidor real
+                // responde 207 só com a própria coleção, que é o que a
+                // prova de conexão do #129 espera da raiz.
+                if path.rsplit('/').next() == Some("nada") {
+                    respond(&mut stream, 404, "Not Found", None, b"ausente");
+                    return;
+                }
+                let xml = format!(
+                    r#"<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>{prefix}</D:href></D:response></D:multistatus>"#
+                );
+                respond(&mut stream, 207, "Multi-Status", None, xml.as_bytes());
                 return;
             }
             hrefs.extend(dirs);

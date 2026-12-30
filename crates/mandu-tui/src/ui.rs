@@ -128,6 +128,76 @@ pub fn render_app(app: &TuiApp, frame: &mut Frame) {
     if app.is_about_open {
         render_about_modal(app, frame);
     }
+
+    // Modal de configuração do storage overlay (Ctrl+K)
+    if app.is_storage_config_open {
+        render_storage_config_modal(app, frame);
+    }
+}
+
+fn render_storage_config_modal(app: &TuiApp, frame: &mut Frame) {
+    let area = centered_rect(70, 45, frame.area());
+    frame.render_widget(Clear, area);
+
+    let modal_block = Block::default()
+        .borders(Borders::ALL)
+        .title(" [ 🗄 Configuração do Storage — Cafofo (Ctrl+K) ] ")
+        .style(Style::default().bg(Color::Rgb(20, 20, 24)));
+    frame.render_widget(modal_block.clone(), area);
+
+    let inner = modal_block.inner(area);
+    let state = &app.storage_config;
+    let fields = [
+        ("URL do Cafofo", state.url.as_str()),
+        ("Raiz no espaço", state.root.as_str()),
+        ("Nome da instalação", state.install_name.as_str()),
+        ("Variável do token", state.token_env.as_str()),
+    ];
+
+    let mut lines = Vec::new();
+    lines.push(Line::from(""));
+    for (index, (label, value)) in fields.iter().enumerate() {
+        let focused = state.field_index == index;
+        let marker = if focused { "▸" } else { " " };
+        let value_style = if focused {
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::White)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("{marker} {label:<18}"),
+                Style::default().fg(Color::Yellow),
+            ),
+            Span::styled((*value).to_string(), value_style),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("  Token: ", Style::default().fg(Color::Yellow)),
+        Span::styled(
+            state.token_state.clone(),
+            Style::default().fg(Color::White),
+        ),
+    ]));
+    lines.push(Line::from(
+        "  O valor do token nunca é exibido nem salvo — só o nome da variável.",
+    ));
+    if let Some(verdict) = &state.verdict {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![
+            Span::styled("  Teste: ", Style::default().fg(Color::Yellow)),
+            Span::styled(verdict.clone(), Style::default().fg(Color::White)),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(
+        "  Tab Próximo campo  |  Enter Testar conexão  |  Ctrl+S Salvar  |  Esc Fechar",
+    ));
+
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
@@ -283,6 +353,7 @@ fn render_help_modal(_app: &TuiApp, frame: &mut Frame) {
             "Abrir nota no editor externo configurado ($EDITOR)",
         ),
         ("Ctrl + I", "Sobre o Mandu (diagnóstico de versões)"),
+        ("Ctrl + K", "Configuração do storage (Cafofo)"),
         ("Ctrl + H", "Exibir ou ocultar este modal de ajuda"),
         ("Ctrl + Q", "Salvar e sair do Mandu"),
         ("Esc / q", "Fechar modais suspensos"),
