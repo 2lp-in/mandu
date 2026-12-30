@@ -985,9 +985,7 @@ fn prova_de_conexao_ok_quando_a_raiz_responde() {
     let veredito = probe_connection(&config);
     assert_eq!(veredito, ConnectionVerdict::Ok);
     assert!(
-        dav.requests()
-            .iter()
-            .any(|r| r == "PROPFIND /dav/Notas"),
+        dav.requests().iter().any(|r| r == "PROPFIND /dav/Notas"),
         "a prova é um PROPFIND na coleção raiz: {:?}",
         dav.requests()
     );
@@ -1065,7 +1063,10 @@ fn estado_do_token_nomeia_a_variavel_e_a_presenca() {
 
     std::env::set_var(TOKEN_ENV_129, TOKEN);
     config.mocambo.token_env = Some(TOKEN_ENV_129.to_string());
-    assert!(token_present(&config), "variável presente = token configurado");
+    assert!(
+        token_present(&config),
+        "variável presente = token configurado"
+    );
 
     std::env::set_var(TOKEN_ENV_129, "   ");
     assert!(!token_present(&config), "variável em branco = sem token");
@@ -1097,6 +1098,12 @@ fn vereditos_da_prova_tem_mensagens_nomeadas_e_sem_segredo() {
             }
         }
     }
-    assert!(mensagens[1].contains(TOKEN_ENV_129), "sem token nomeia a variável");
-    assert!(mensagens[5].contains("motivo de teste"), "config inválida carrega o motivo");
+    assert!(
+        mensagens[1].contains(TOKEN_ENV_129),
+        "sem token nomeia a variável"
+    );
+    assert!(
+        mensagens[5].contains("motivo de teste"),
+        "config inválida carrega o motivo"
+    );
 }

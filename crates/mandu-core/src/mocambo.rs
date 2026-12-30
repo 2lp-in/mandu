@@ -271,7 +271,9 @@ impl MocamboStorage {
             .map_err(|e| self.transport_error(&e, path))?;
         let status = response.status().as_u16();
         match status {
-            200..=299 | 207 => Ok(()),
+            // 207 Multi-Status é a resposta normal do PROPFIND; qualquer
+            // 2xx prova a leitura da coleção.
+            200..=299 => Ok(()),
             _ => Err(self.status_error(status, path)),
         }
     }

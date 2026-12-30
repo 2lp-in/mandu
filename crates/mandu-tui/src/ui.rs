@@ -177,10 +177,7 @@ fn render_storage_config_modal(app: &TuiApp, frame: &mut Frame) {
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled("  Token: ", Style::default().fg(Color::Yellow)),
-        Span::styled(
-            state.token_state.clone(),
-            Style::default().fg(Color::White),
-        ),
+        Span::styled(state.token_state.clone(), Style::default().fg(Color::White)),
     ]));
     lines.push(Line::from(
         "  O valor do token nunca é exibido nem salvo — só o nome da variável.",

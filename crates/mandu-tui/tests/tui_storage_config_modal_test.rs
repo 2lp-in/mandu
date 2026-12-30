@@ -57,7 +57,9 @@ fn modal_storage_mostra_estado_do_token_sem_o_valor() {
         app.storage_config.token_state
     );
     assert!(
-        !app.storage_config.token_state.contains("segredo-de-teste-129"),
+        !app.storage_config
+            .token_state
+            .contains("segredo-de-teste-129"),
         "o valor do token nunca aparece"
     );
 
@@ -193,10 +195,7 @@ fn modal_storage_testar_sem_token_mostra_veredito_nomeado() {
     app.config.mocambo.token_env = Some(TOKEN_ENV_TUI_129_AUSENTE.to_string());
     app.handle_key(ctrl('k'));
     app.handle_key(tecla(KeyCode::Enter));
-    let veredito = app
-        .storage_config
-        .verdict
-        .expect("testar produz veredito");
+    let veredito = app.storage_config.verdict.expect("testar produz veredito");
     assert!(
         veredito.contains("Sem token"),
         "veredito nomeado de ausência: {veredito}"
@@ -216,10 +215,7 @@ fn modal_storage_testar_inacessivel_mostra_veredito_nomeado() {
     app.config.mocambo.token_env = Some(TOKEN_ENV_TUI_129.to_string());
     app.handle_key(ctrl('k'));
     app.handle_key(tecla(KeyCode::Enter));
-    let veredito = app
-        .storage_config
-        .verdict
-        .expect("testar produz veredito");
+    let veredito = app.storage_config.verdict.expect("testar produz veredito");
     assert!(
         veredito.contains("inacessível"),
         "veredito nomeado de servidor fora do ar: {veredito}"
