@@ -637,15 +637,17 @@ fn config_sem_token_na_variavel_falha_nomeando_a_variavel() {
 }
 
 #[test]
-fn config_sem_url_e_sem_token_falha_no_token_nao_na_url() {
-    // #127: sem URL vale o default do Cafofo; o fail-fast que resta é o
-    // do token — erro nomeando a variável padrão do token.
+fn config_sem_url_falha_no_endpoint_antes_do_token() {
+    // #137: sem URL em nenhuma fonte, o erro nomeado é o do endpoint —
+    // a URL é pré-condição e é resolvida antes do token (sem URL nem se
+    // chega a procurar token).
     let mut config = ManduConfig::default();
     config.mocambo.token_env = Some("MANDU_MOCAMBO_TOKEN_AUSENTE_127".to_string());
     let erro = MocamboStorage::from_config(&config).unwrap_err();
+    assert_eq!(erro.kind(), std::io::ErrorKind::InvalidInput, "{erro}");
     assert!(
-        erro.to_string().contains("MANDU_MOCAMBO_TOKEN_AUSENTE_127"),
-        "{erro}"
+        erro.to_string().contains("MANDU_MOCAMBO_URL"),
+        "erro nomeia onde configurar o endpoint: {erro}"
     );
 }
 
@@ -744,35 +746,40 @@ fn sem_token_from_config_erra_nomeado_e_nao_toca_o_duble() {
 }
 
 #[test]
-fn from_config_sem_url_usa_endpoint_padrao_do_cafofo() {
-    // #127 (d): sem [mocambo] url nem MANDU_MOCAMBO_URL, o endpoint é o
-    // Cafofo. Só construção — nenhuma requisição de rede é feita.
-    // `PATH` serve de variável de token sempre presente e não secreta:
-    // o que se prova é a resolução do endpoint, não o token.
-    assert_eq!(
-        mandu_core::mocambo::DEFAULT_CAFOFO_URL,
-        "https://cafofo.lohn.in"
-    );
+fn from_config_sem_url_em_nenhuma_fonte_eh_erro_nomeado() {
+    // #137: sem [mocambo] url nem MANDU_MOCAMBO_URL, não há endpoint —
+    // erro nomeado (InvalidInput) dizendo o que falta e onde configurar.
+    // Token presente (PATH, sempre definida e não secreta) isola a causa:
+    // a falha é a ausência do endpoint. Só construção, sem rede.
     let mut config = ManduConfig::default();
     config.mocambo.token_env = Some("PATH".to_string());
-    let storage = MocamboStorage::from_config(&config).expect("default + token presente constroem");
-    assert_eq!(storage.base_url(), "https://cafofo.lohn.in");
+    let erro = MocamboStorage::from_config(&config).unwrap_err();
+    assert_eq!(erro.kind(), std::io::ErrorKind::InvalidInput, "{erro}");
+    let msg = erro.to_string();
+    assert!(
+        msg.contains("MANDU_MOCAMBO_URL") && msg.contains("[mocambo]"),
+        "erro nomeia as duas fontes do endpoint: {msg}"
+    );
 }
 
 #[test]
-fn from_config_url_em_branco_no_arquivo_usa_endpoint_padrao() {
-    // #127 ph7 (mutante morto): url presente mas vazia/em branco no
-    // arquivo conta como ausente — cai no endpoint padrão do Cafofo,
-    // nunca vira base_url em branco. Só construção, sem rede.
+fn from_config_url_em_branco_no_arquivo_eh_erro_nomeado() {
+    // #137: url presente mas vazia/em branco no arquivo conta como
+    // ausente — sem outra fonte, é o erro nomeado do endpoint, nunca um
+    // base_url em branco nem um default embutido. Só construção, sem rede.
     for branco in ["", "   "] {
         let mut config = ManduConfig::default();
         config.mocambo.url = Some(branco.to_string());
         config.mocambo.token_env = Some("PATH".to_string());
-        let storage = MocamboStorage::from_config(&config).expect("url em branco usa o default");
+        let erro = MocamboStorage::from_config(&config).unwrap_err();
         assert_eq!(
-            storage.base_url(),
-            "https://cafofo.lohn.in",
-            "url={branco:?} devia cair no default"
+            erro.kind(),
+            std::io::ErrorKind::InvalidInput,
+            "url={branco:?}: {erro}"
+        );
+        assert!(
+            erro.to_string().contains("MANDU_MOCAMBO_URL"),
+            "url={branco:?}: {erro}"
         );
     }
 }
