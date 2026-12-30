@@ -6,6 +6,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use mandu_core::config::ManduConfig;
 use mandu_tui::app::TuiApp;
+use ratatui::backend::TestBackend;
+use ratatui::Terminal;
 
 const TOKEN_ENV_TUI_129: &str = "MANDU_MOCAMBO_TOKEN_TUI_129";
 const TOKEN_ENV_TUI_129_AUSENTE: &str = "MANDU_MOCAMBO_TOKEN_TUI_129_AUSENTE";
@@ -219,5 +221,35 @@ fn modal_storage_testar_inacessivel_mostra_veredito_nomeado() {
     assert!(
         veredito.contains("inacessível"),
         "veredito nomeado de servidor fora do ar: {veredito}"
+    );
+}
+
+#[test]
+fn modal_storage_renderiza_titulo_e_marcador_do_campo_em_foco() {
+    // A renderização do modal também é comportamento: o título
+    // aparece e o marcador ▸ fica no campo em foco (o 0, ao abrir),
+    // não nos demais.
+    let mut app = app_com_config_mocambo();
+    app.handle_key(ctrl('k'));
+    assert!(app.is_storage_config_open);
+
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| mandu_tui::ui::render_app(&app, f))
+        .unwrap();
+    let content = format!("{:?}", terminal.backend().buffer());
+
+    assert!(
+        content.contains("Configuração do Storage"),
+        "o modal renderiza o título: {content}"
+    );
+    assert!(
+        content.contains("▸ URL do Cafofo"),
+        "o campo em foco (URL) leva o marcador: {content}"
+    );
+    assert!(
+        !content.contains("▸ Raiz no espaço"),
+        "campo fora de foco não leva o marcador: {content}"
     );
 }
