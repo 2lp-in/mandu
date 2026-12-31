@@ -345,3 +345,72 @@ condicional do #57 — hash base da `DocumentSession` manda, ETag fecha a
 janela final, 412 vira cópia de conflito. Offline ou sem rede ao abrir
 ou salvar devolve o erro nomeado do storage (`Mocambo inacessível…`) e
 nada é gravado; o buffer do editor fica intacto, sem cache nem fila.
+## #129 — Tela de configuração do storage nas interfaces
+
+### Problema
+
+O storage remoto só se configura editando `config.toml` e variáveis de
+ambiente na mão. No tablet, variável de ambiente é caminho ruim: a
+configuração do Cafofo (endpoint, raiz, nome da instalação, onde o token
+mora) precisa morar numa tela, com prova de conexão nomeada.
+
+### Desenho
+
+**Fonte única de configuração.** A tela lê e escreve os mesmos campos do
+core — seção `[mocambo]` de `MocamboConfig` (`url`, `root`,
+`install_name`, `token_env`) — e salva por `ManduConfig::save_global()`,
+o caminho de escrita que o core já tem. Nada de formato paralelo. O
+valor do token **nunca** é exibido nem gravado: a tela mostra o nome da
+variável (`token_env`, padrão `MANDU_MOCAMBO_TOKEN`) e o estado
+(configurado/ausente), resolvidos pelas funções do core
+`token_env_name`/`token_present`, com a mesma resolução do
+`from_config`.
+
+**Prova de conexão (`mandu_core::mocambo`, feature `storage-mocambo`).**
+`probe_connection(&ManduConfig) -> ConnectionVerdict` faz PROPFIND
+`Depth: 0` na coleção raiz configurada, pelo mesmo `Agent` (proxy, TLS,
+timeout e `User-Agent` com o nome da instalação) e devolve veredito
+nomeado, sem vazar o token:
+
+- `Ok` — a raiz respondeu (207/2xx);
+- `SemToken` — a variável do token está ausente ou vazia (nenhuma
+  requisição é feita);
+- `TokenRecusado` — o servidor respondeu 401/403;
+- `RaizNaoEncontrada` — 404 na coleção raiz configurada;
+- `Inacessivel` — erro de transporte (servidor fora do ar, DNS, TLS);
+- `ConfigInvalida(motivo)` — a construção do storage falhou (ex.: URL
+  inválida), com o motivo nomeado.
+
+Cada veredito tem mensagem própria em português (`ConnectionVerdict::
+message`), que é o que a tela mostra. Sem a feature `storage-mocambo`,
+a ação de testar devolve o veredito nomeado de binário sem a feature —
+nunca um ok falso.
+
+**Tela (TUI).** Modal no padrão dos demais (`is_storage_config_open` +
+estado próprio): quatro campos de texto (URL, raiz, nome da instalação,
+variável do token), a linha de estado do token, a linha do veredito e o
+rodapé de teclas — Tab/Shift-Tab troca de campo, Enter testa a conexão,
+Ctrl+S salva, Esc fecha. Salvar aplica os campos editados sobre a
+configuração carregada (campo vazio vira ausência) e grava pelo
+`save_global`; o resultado (caminho salvo ou erro nomeado) vai para o
+status. A abertura do modal é por tecla dedicada na tela principal,
+anunciada na ajuda.
+
+### Fora de escopo
+
+- Cunhar token pela interface (a cunhagem é na página de tokens do
+  Cafofo, ato da usuária).
+- A seleção local × remoto da casca (#128, branch própria) — esta tela
+  cuida só da seção `[mocambo]`.
+- OIDC (#113, estacionado).
+
+### Validação (DD-TDD)
+
+- Core contra o dublê: os quatro vereditos do aceite (ok, 401, sem
+  token — com zero requisições ao dublê — e inacessível), mais raiz 404,
+  URL inválida, e os auxiliares de estado do token.
+- Escrita: salvar pela tela grava o `config.toml` global com a seção
+  `[mocambo]` editada e sem valor de token; recarregar devolve os campos.
+- TUI: abrir o modal popula os campos da configuração; editar e salvar
+  persiste; testar sem token e com servidor inacessível mostra os
+  vereditos nomeados.

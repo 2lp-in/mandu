@@ -196,6 +196,20 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<DavState>>) {
             }
         }
         "PROPFIND" => {
+            // Convenção do dublê (#129): coleção sob o segmento
+            // `raiz-quebrada` é um servidor quebrado — 500, erro que
+            // não é transporte nem status nomeado (401/404).
+            if path.contains("raiz-quebrada") {
+                respond(&mut stream, 500, "Internal Server Error", None, b"quebrado");
+                return;
+            }
+            // Convenção do dublê (#129): coleção sob o segmento
+            // `raiz-ausente` não existe — 404 como o servidor real faz
+            // com uma raiz configurada errada.
+            if path.contains("raiz-ausente") {
+                respond(&mut stream, 404, "Not Found", None, b"ausente");
+                return;
+            }
             // 207 multistatus gerado dos arquivos gravados (#132): a
             // coleção, os filhos diretos (arquivo ou subdiretório) e os
             // netos entram no XML; o parse do storage filtra os netos.
@@ -216,7 +230,19 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<DavState>>) {
                 }
             }
             if hrefs.is_empty() && dirs.is_empty() {
-                respond(&mut stream, 404, "Not Found", None, b"ausente");
+                // Sem filhos gravados: o segmento `nada` é o marcador de
+                // coleção inexistente da suíte do #132 (404); qualquer
+                // outra coleção existe e está vazia — o servidor real
+                // responde 207 só com a própria coleção, que é o que a
+                // prova de conexão do #129 espera da raiz.
+                if path.rsplit('/').next() == Some("nada") {
+                    respond(&mut stream, 404, "Not Found", None, b"ausente");
+                    return;
+                }
+                let xml = format!(
+                    r#"<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>{prefix}</D:href></D:response></D:multistatus>"#
+                );
+                respond(&mut stream, 207, "Multi-Status", None, xml.as_bytes());
                 return;
             }
             hrefs.extend(dirs);
@@ -937,5 +963,174 @@ fn fabrica_remota_sem_token_erra_nomeado_e_nao_toca_o_duble() {
         dav.requests().is_empty(),
         "sem token é erro local, sem rede: {:?}",
         dav.requests()
+    );
+}
+// ---------------------------------------------------------------------------
+// #129: prova de conexão nomeada (probe_connection) e estado do token —
+// a base da tela de configuração do storage. Os vereditos são os do
+// aceite do ticket: ok, token recusado (401), sem token e servidor
+// inacessível, mais raiz não encontrada e configuração inválida.
+
+use mandu_core::mocambo::{probe_connection, token_env_name, token_present, ConnectionVerdict};
+
+const TOKEN_ENV_129: &str = "MANDU_MOCAMBO_TOKEN_TESTE_129";
+const TOKEN_ENV_129_AUSENTE: &str = "MANDU_MOCAMBO_TOKEN_TESTE_129_AUSENTE";
+
+fn config_prova_129(url: &str, root: &str, token_env: &str) -> ManduConfig {
+    let mut config = ManduConfig::default();
+    config.mocambo.url = Some(url.to_string());
+    config.mocambo.root = Some(root.to_string());
+    config.mocambo.token_env = Some(token_env.to_string());
+    config
+}
+
+#[test]
+fn prova_de_conexao_ok_quando_a_raiz_responde() {
+    let dav = TestDav::start();
+    std::env::set_var(TOKEN_ENV_129, TOKEN);
+    let config = config_prova_129(&dav.base_url, "Notas", TOKEN_ENV_129);
+    let veredito = probe_connection(&config);
+    assert_eq!(veredito, ConnectionVerdict::Ok);
+    assert!(
+        dav.requests().iter().any(|r| r == "PROPFIND /dav/Notas"),
+        "a prova é um PROPFIND na coleção raiz: {:?}",
+        dav.requests()
+    );
+}
+
+#[test]
+fn prova_de_conexao_sem_token_nao_toca_o_duble() {
+    let dav = TestDav::start();
+    std::env::remove_var(TOKEN_ENV_129_AUSENTE);
+    let config = config_prova_129(&dav.base_url, "Notas", TOKEN_ENV_129_AUSENTE);
+    let veredito = probe_connection(&config);
+    assert_eq!(
+        veredito,
+        ConnectionVerdict::SemToken {
+            variavel: TOKEN_ENV_129_AUSENTE.to_string()
+        }
+    );
+    assert!(
+        dav.requests().is_empty(),
+        "sem token, nenhuma requisição: {:?}",
+        dav.requests()
+    );
+}
+
+#[test]
+fn prova_de_conexao_token_recusado_quando_duble_responde_401() {
+    let dav = TestDav::start();
+    std::env::set_var(TOKEN_ENV_129, "token-errado");
+    let config = config_prova_129(&dav.base_url, "Notas", TOKEN_ENV_129);
+    assert_eq!(probe_connection(&config), ConnectionVerdict::TokenRecusado);
+    std::env::set_var(TOKEN_ENV_129, TOKEN);
+}
+
+#[test]
+fn prova_de_conexao_inacessivel_quando_servidor_fora_do_ar() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    std::env::set_var(TOKEN_ENV_129, TOKEN);
+    let config = config_prova_129(&format!("http://{addr}"), "Notas", TOKEN_ENV_129);
+    assert_eq!(probe_connection(&config), ConnectionVerdict::Inacessivel);
+}
+
+#[test]
+fn prova_de_conexao_raiz_nao_encontrada_quando_duble_responde_404() {
+    let dav = TestDav::start();
+    std::env::set_var(TOKEN_ENV_129, TOKEN);
+    let config = config_prova_129(&dav.base_url, "raiz-ausente", TOKEN_ENV_129);
+    assert_eq!(
+        probe_connection(&config),
+        ConnectionVerdict::RaizNaoEncontrada
+    );
+}
+
+#[test]
+fn prova_de_conexao_config_invalida_quando_url_invalida() {
+    std::env::set_var(TOKEN_ENV_129, TOKEN);
+    let config = config_prova_129("url-sem-esquema", "Notas", TOKEN_ENV_129);
+    let veredito = probe_connection(&config);
+    assert!(
+        matches!(veredito, ConnectionVerdict::ConfigInvalida(_)),
+        "URL sem esquema é configuração inválida nomeada: {veredito:?}"
+    );
+}
+
+#[test]
+fn prova_de_conexao_erro_inesperado_do_servidor_nao_eh_inacessivel() {
+    // Um 500 do servidor não é erro de transporte: o veredito nomeia
+    // a resposta inesperada (ConfigInvalida com o motivo), e não cai
+    // no Inacessivel, que é só do erro "Mocambo inacessível".
+    let dav = TestDav::start();
+    std::env::set_var(TOKEN_ENV_129, TOKEN);
+    let config = config_prova_129(&dav.base_url, "raiz-quebrada", TOKEN_ENV_129);
+    let veredito = probe_connection(&config);
+    match &veredito {
+        ConnectionVerdict::ConfigInvalida(motivo) => {
+            assert!(
+                motivo.contains("HTTP 500"),
+                "o motivo nomeia a resposta inesperada: {motivo}"
+            );
+        }
+        outro => panic!("500 do servidor é ConfigInvalida, não {outro:?}"),
+    }
+}
+
+#[test]
+fn estado_do_token_nomeia_a_variavel_e_a_presenca() {
+    let mut config = ManduConfig::default();
+    assert_eq!(token_env_name(&config), "MANDU_MOCAMBO_TOKEN");
+
+    std::env::remove_var(TOKEN_ENV_129_AUSENTE);
+    config.mocambo.token_env = Some(TOKEN_ENV_129_AUSENTE.to_string());
+    assert_eq!(token_env_name(&config), TOKEN_ENV_129_AUSENTE);
+    assert!(!token_present(&config), "variável ausente = sem token");
+
+    std::env::set_var(TOKEN_ENV_129, TOKEN);
+    config.mocambo.token_env = Some(TOKEN_ENV_129.to_string());
+    assert!(
+        token_present(&config),
+        "variável presente = token configurado"
+    );
+
+    std::env::set_var(TOKEN_ENV_129, "   ");
+    assert!(!token_present(&config), "variável em branco = sem token");
+    std::env::set_var(TOKEN_ENV_129, TOKEN);
+}
+
+#[test]
+fn vereditos_da_prova_tem_mensagens_nomeadas_e_sem_segredo() {
+    let vereditos = [
+        ConnectionVerdict::Ok,
+        ConnectionVerdict::SemToken {
+            variavel: TOKEN_ENV_129.to_string(),
+        },
+        ConnectionVerdict::TokenRecusado,
+        ConnectionVerdict::RaizNaoEncontrada,
+        ConnectionVerdict::Inacessivel,
+        ConnectionVerdict::ConfigInvalida("motivo de teste".to_string()),
+    ];
+    let mensagens: Vec<String> = vereditos.iter().map(|v| v.message()).collect();
+    for (i, mensagem) in mensagens.iter().enumerate() {
+        assert!(!mensagem.trim().is_empty(), "veredito {i} tem mensagem");
+        assert!(
+            !mensagem.contains(TOKEN),
+            "mensagem nunca vaza o token: {mensagem}"
+        );
+        for (j, outra) in mensagens.iter().enumerate() {
+            if i != j {
+                assert_ne!(mensagem, outra, "cada veredito tem a sua mensagem");
+            }
+        }
+    }
+    assert!(
+        mensagens[1].contains(TOKEN_ENV_129),
+        "sem token nomeia a variável"
+    );
+    assert!(
+        mensagens[5].contains("motivo de teste"),
+        "config inválida carrega o motivo"
     );
 }

@@ -229,6 +229,55 @@ impl MocamboStorage {
         Self::from_config(&ManduConfig::default())
     }
 
+    /// URL WebDAV da coleção raiz configurada (a prova de conexão do
+    /// #129 fala com ela): `{base}/dav/` mais os segmentos da raiz,
+    /// percent-encoded; raiz vazia é a própria coleção `/dav/`.
+    fn root_url(&self) -> String {
+        if self.root.is_empty() {
+            return format!("{}/dav/", self.base_url);
+        }
+        let encoded: Vec<String> = self
+            .root
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(percent_encode)
+            .collect();
+        format!("{}/dav/{}", self.base_url, encoded.join("/"))
+    }
+
+    /// Prova de leitura da coleção raiz (#129): PROPFIND `Depth: 0` pelo
+    /// mesmo `Agent` das operações, com o mesmo mapeamento de erros —
+    /// 401/403 vira `PermissionDenied`, 404 vira `NotFound`, transporte
+    /// vira o erro "Mocambo inacessível". É a matéria-prima de
+    /// [`probe_connection`].
+    ///
+    /// # Errors
+    /// Os erros nomeados de [`Self::status_error`] e
+    /// [`Self::transport_error`].
+    pub fn probe_root(&self) -> io::Result<()> {
+        let path = Path::new(&self.root);
+        let request = ureq::http::Request::builder()
+            .method("PROPFIND")
+            .uri(self.root_url())
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("User-Agent", self.user_agent())
+            .header("Depth", "0")
+            .header("Content-Type", "application/xml")
+            .body(())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+        let response = self
+            .agent
+            .run(request)
+            .map_err(|e| self.transport_error(&e, path))?;
+        let status = response.status().as_u16();
+        match status {
+            // 207 Multi-Status é a resposta normal do PROPFIND; qualquer
+            // 2xx prova a leitura da coleção.
+            200..=299 => Ok(()),
+            _ => Err(self.status_error(status, path)),
+        }
+    }
+
     /// URL WebDAV do caminho relativo à raiz, com segmentos percent-encoded.
     fn url_for(&self, path: &Path) -> io::Result<String> {
         let mut segments: Vec<String> = Vec::new();
@@ -308,6 +357,108 @@ impl MocamboStorage {
             self.base_url,
             path.display()
         ))
+    }
+}
+
+/// Nome efetivo da variável de ambiente do token (#129): o `token_env`
+/// da seção `[mocambo]`, ou [`DEFAULT_TOKEN_ENV`] quando ausente ou em
+/// branco — a mesma resolução do [`MocamboStorage::from_config`]. É o
+/// nome que a tela de configuração mostra; o valor nunca sai daqui.
+#[must_use]
+pub fn token_env_name(config: &ManduConfig) -> String {
+    config
+        .mocambo
+        .token_env
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_TOKEN_ENV.to_string())
+}
+
+/// Há token utilizável? Verdadeiro quando a variável nomeada por
+/// [`token_env_name`] existe e não está vazia/em branco. Não devolve o
+/// valor — é o estado (configurado/ausente) que a tela exibe.
+#[must_use]
+pub fn token_present(config: &ManduConfig) -> bool {
+    env_non_empty(&token_env_name(config)).is_some()
+}
+
+/// Veredito nomeado da prova de conexão do storage (#129): é o que a
+/// tela de configuração mostra, sem meio-termo silencioso.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectionVerdict {
+    /// A coleção raiz respondeu à leitura.
+    Ok,
+    /// A variável do token está ausente ou vazia; nenhuma requisição
+    /// foi feita.
+    SemToken {
+        /// Nome da variável de ambiente esperada.
+        variavel: String,
+    },
+    /// O servidor respondeu 401/403: token recusado ou escopo errado.
+    TokenRecusado,
+    /// A coleção raiz configurada não existe no servidor (404).
+    RaizNaoEncontrada,
+    /// Erro de transporte: servidor fora do ar, DNS ou TLS.
+    Inacessivel,
+    /// A construção do storage falhou antes da rede, com o motivo.
+    ConfigInvalida(String),
+}
+
+impl ConnectionVerdict {
+    /// Mensagem do veredito, pronta pra interface. Nunca contém o valor
+    /// do token.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::Ok => {
+                "Conexão ok: o Cafofo respondeu na raiz configurada".to_string()
+            }
+            Self::SemToken { variavel } => format!(
+                "Sem token: a variável de ambiente {variavel} está ausente ou vazia — nenhuma conexão foi tentada"
+            ),
+            Self::TokenRecusado => {
+                "Token recusado: o servidor respondeu 401/403 — confira o token de serviço e o escopo rw"
+                    .to_string()
+            }
+            Self::RaizNaoEncontrada => {
+                "Raiz não encontrada: a coleção configurada não existe no servidor (404)"
+                    .to_string()
+            }
+            Self::Inacessivel => {
+                "Servidor inacessível: não foi possível conectar (offline?)".to_string()
+            }
+            Self::ConfigInvalida(motivo) => {
+                format!("Configuração inválida: {motivo}")
+            }
+        }
+    }
+}
+
+/// Prova de conexão do storage a partir da configuração (#129): sem
+/// token, nem tenta; com token, constrói o storage e faz a leitura da
+/// raiz ([`MocamboStorage::probe_root`]), classificando o resultado num
+/// [`ConnectionVerdict`] nomeado.
+#[must_use]
+pub fn probe_connection(config: &ManduConfig) -> ConnectionVerdict {
+    if !token_present(config) {
+        return ConnectionVerdict::SemToken {
+            variavel: token_env_name(config),
+        };
+    }
+    let storage = match MocamboStorage::from_config(config) {
+        Ok(storage) => storage,
+        Err(error) => return ConnectionVerdict::ConfigInvalida(error.to_string()),
+    };
+    match storage.probe_root() {
+        Ok(()) => ConnectionVerdict::Ok,
+        Err(error) => match error.kind() {
+            io::ErrorKind::PermissionDenied => ConnectionVerdict::TokenRecusado,
+            io::ErrorKind::NotFound => ConnectionVerdict::RaizNaoEncontrada,
+            _ if error.to_string().contains("Mocambo inacessível") => {
+                ConnectionVerdict::Inacessivel
+            }
+            _ => ConnectionVerdict::ConfigInvalida(error.to_string()),
+        },
     }
 }
 
