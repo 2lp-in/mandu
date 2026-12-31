@@ -197,19 +197,22 @@ DAV do Mandu", hoje apontado para o Cafofo.
 
 ```toml
 [mocambo]
-# url        = "https://cafofo.lohn.in"   # este é o padrão; ver abaixo
+url          = "https://cafofo.lohn.in"   # OBRIGATÓRIO: não há padrão; ver abaixo
 root         = "Drive/Notas"              # prefixo no espaço da identidade (opcional)
 install_name = "mandu-tablet"             # nome desta instalação (opcional)
 token_env    = "MANDU_MOCAMBO_TOKEN"      # nome da variável com o token (padrão)
 timeout_secs = 30
 ```
 
-- **Endpoint:** um único ponto de default no código
-  (`DEFAULT_CAFOFO_URL = "https://cafofo.lohn.in"` em `mocambo.rs`).
-  Quando `[mocambo] url` e `MANDU_MOCAMBO_URL` estiverem ausentes, vale o
-  padrão — sem URL não é mais erro. Configurar `url` no arquivo ou
-  `MANDU_MOCAMBO_URL` no ambiente sobrescreve o padrão (ex.: outra
-  instância, testes). Nenhum outro lugar do código nomeia o endpoint.
+- **Endpoint:** vem só da configuração — `[mocambo] url` no arquivo ou
+  `MANDU_MOCAMBO_URL` no ambiente (o ambiente sobrescreve o arquivo).
+  Não há padrão embutido no código (a constante `DEFAULT_CAFOFO_URL` do
+  #127 foi removida no mandu#137, pela regra de nenhum servidor/nome
+  hardcoded): ausência nas duas fontes — inclusive string vazia ou em
+  branco — é erro nomeado (`InvalidInput`) dizendo o que falta e onde
+  configurar, sem tocar a rede. A tela de configuração do storage
+  (mandu#129) é o caminho natural de preencher o endpoint, que é
+  obrigatório. Nenhum lugar do código nomeia o endpoint.
 - **Nome da instalação (`install_name`):** identifica esta instalação nas
   requisições, para o servidor distinguir instalações nos logs. O storage
   envia `User-Agent: Mandu/<versão> (<install_name>)`; sem nome

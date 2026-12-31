@@ -32,10 +32,6 @@ use std::time::Duration;
 
 /// Variável de ambiente padrão do token de serviço do Mocambo.
 pub const DEFAULT_TOKEN_ENV: &str = "MANDU_MOCAMBO_TOKEN";
-/// Endpoint padrão do storage: o Cafofo (#127). Único ponto de default —
-/// `[mocambo] url` no arquivo e `MANDU_MOCAMBO_URL` no ambiente
-/// sobrescrevem; nenhum outro lugar do código nomeia o endpoint.
-pub const DEFAULT_CAFOFO_URL: &str = "https://cafofo.lohn.in";
 /// Timeout global padrão por requisição, em segundos.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 
@@ -179,17 +175,27 @@ impl MocamboStorage {
     /// Constrói a partir da seção `[mocambo]` da configuração, lendo o token
     /// da variável de ambiente nomeada. `MANDU_MOCAMBO_URL`,
     /// `MANDU_MOCAMBO_ROOT` e `MANDU_MOCAMBO_INSTALL_NAME` sobrescrevem o
-    /// arquivo. Sem URL em nenhuma fonte, usa [`DEFAULT_CAFOFO_URL`].
+    /// arquivo. Não há endpoint padrão (#137): a URL vem sempre da
+    /// configuração.
     ///
     /// # Errors
-    /// Erro claro nomeando o que falta: variável do token ausente/vazia
+    /// Erro claro nomeando o que falta: endpoint não configurado em
+    /// nenhuma fonte (nem `[mocambo] url` nem `MANDU_MOCAMBO_URL`,
+    /// inclusive string em branco) ou variável do token ausente/vazia
     /// (sem token, nenhuma requisição é feita).
     pub fn from_config(config: &ManduConfig) -> io::Result<Self> {
-        // Sem URL no ambiente nem no arquivo, vale o endpoint padrão do
-        // Cafofo (#127) — sem URL não é erro; sem token continua sendo.
+        // Sem URL no ambiente nem no arquivo, não há endpoint (#137):
+        // erro nomeado, sem rede — nenhum servidor hardcoded no código.
         let url = env_non_empty("MANDU_MOCAMBO_URL")
             .or_else(|| config.mocambo.url.clone().filter(|u| !u.trim().is_empty()))
-            .unwrap_or_else(|| DEFAULT_CAFOFO_URL.to_string());
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "endpoint do Mocambo não configurado: defina [mocambo] url \
+                     no arquivo de configuração ou a variável de ambiente \
+                     MANDU_MOCAMBO_URL",
+                )
+            })?;
         let root = env_non_empty("MANDU_MOCAMBO_ROOT")
             .or_else(|| config.mocambo.root.clone())
             .unwrap_or_default();
